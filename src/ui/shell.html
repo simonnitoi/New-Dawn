@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>New Dawn — Strategic Theater Map</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div id="loading-overlay">
+    <div class="load-title">NEW DAWN</div>
+    <div class="load-status" id="load-status">INITIALIZING GLOBAL HEX THEATER...</div>
+  </div>
+
+  <div id="viewport">
+    <canvas id="map-gl"></canvas>
+    <canvas id="map-overlay"></canvas>
+  </div>
+
+  <div id="hud">
+    <header id="top-bar" class="panel">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div class="brand-title">NEW DAWN</div>
+        <div class="brand-tag">CHUNK 1 · STEP 1 // EARTH HEX MAP</div>
+      </div>
+      <div class="telemetry-strip" id="global-stats"></div>
+      <div class="telemetry-strip">
+        <span class="telemetry-item" id="fps-readout">ZOOM <b>--</b> · <b>--</b> FPS</span>
+      </div>
+    </header>
+
+    <div id="theater-bar" class="panel"></div>
+
+    <aside id="hex-dossier" class="panel">
+      <div class="panel-header">
+        <span class="panel-title">TILE DOSSIER</span>
+        <span class="panel-subtitle" id="dossier-coord">NO SELECTION</span>
+      </div>
+      <div id="dossier-body">
+        <div class="dossier-empty">
+          Click any hex tile on the map to inspect terrain, elevation, rivers, and 2025 population.<br><br>
+          Controls: Drag / WASD to pan · Scroll to zoom · Keys 1–3 switch map modes.
+        </div>
+      </div>
+    </aside>
+
+    <div id="cursor-pill" class="panel">MOVE CURSOR OVER MAP</div>
+
+    <div id="right-cluster">
+      <section id="legend-panel" class="panel">
+        <div class="panel-header">
+          <span class="panel-title" id="legend-title">TERRAIN LEGEND</span>
+        </div>
+        <div id="legend-body"></div>
+      </section>
+
+      <section class="panel mode-panel">
+        <div class="panel-header">
+          <span class="panel-title">MAP MODES &amp; OPTICS</span>
+          <span class="panel-subtitle">KEYS 1–3</span>
+        </div>
+        <div class="mode-buttons">
+          <button class="btn-tactical mode-btn active" data-map-mode="0">
+            <span>TERRAIN</span><span class="mode-key">[1]</span>
+          </button>
+          <button class="btn-tactical mode-btn" data-map-mode="1">
+            <span>POPULATION</span><span class="mode-key">[2]</span>
+          </button>
+          <button class="btn-tactical mode-btn" data-map-mode="2">
+            <span>ELEVATION</span><span class="mode-key">[3]</span>
+          </button>
+        </div>
+        <div class="control-row">
+          <label for="slider-grid">HEX GRID</label>
+          <input id="slider-grid" type="range" min="0" max="100" value="65" />
+        </div>
+        <div class="control-row">
+          <label for="slider-relief">TOPO RELIEF</label>
+          <input id="slider-relief" type="range" min="0" max="100" value="85" />
+        </div>
+        <div class="toggle-row">
+          <button id="toggle-cities" class="btn-tactical active">CITIES</button>
+          <button id="toggle-graticule" class="btn-tactical active">LAT/LON</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>/*__EMBEDDED_DATA__*/</script>
+  <script>/*__MAIN_BUNDLE__*/</script>
+</body>
+</html>
