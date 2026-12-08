@@ -261,11 +261,15 @@ def wrapped_mean_col(cols: np.ndarray) -> float:
     return (ang / (2.0 * math.pi)) * MAP_W
 
 
-def largest_component_label_pos(hexes: np.ndarray, nbrs: np.ndarray):
+def largest_component_label_box(hexes: np.ndarray, nbrs: np.ndarray, text_aspect: float):
     """
-    Find the largest contiguous component of a country's hexes, then compute its
-    pole-of-inaccessibility (deepest interior hex) for clean centered country labels.
-    Returns (world_x, world_y, approx_radius_hexes).
+    Compute HOI4-style HOI4-fitted angled label placement strictly inside a country's
+    largest contiguous landmass:
+      1. Extract largest contiguous component.
+      2. Compute PCA principal axis angle + candidate angles (horizontal, PCA, +/-12 deg).
+      3. Find the largest rotated rectangle inscribed inside the component's land hexes
+         that maximizes readable font height = min(W / text_aspect, H).
+    Returns (wx, wy, angle_rad, box_w_hexes, box_h_hexes).
     """
     hex_set = set(int(h) for h in hexes)
     visited = set()
@@ -288,19 +292,28 @@ def largest_component_label_pos(hexes: np.ndarray, nbrs: np.ndarray):
             best_comp = comp
 
     comp_set = set(best_comp)
-    # Multi-source BFS inward from boundary of largest component to find visual center!
+    arr = np.array(best_comp, dtype=np.int32)
+    rows = arr // MAP_W
+    cols = arr - rows * MAP_W
+
+    # Unwrapped world coordinates relative to circular mean column
+    mc = wrapped_mean_col(cols)
+    xs = cols.astype(np.float64) + (rows & 1) * 0.5 + 0.5
+    dx = xs - (mc + 0.5)
+    dx = np.where(dx > MAP_W * 0.5, dx - MAP_W, np.where(dx < -MAP_W * 0.5, dx + MAP_W, dx))
+    ys = rows.astype(np.float64) * HEX_DY + HEX_R
+    my = float(np.mean(ys))
+    dy = ys - my
+
+    # Distance-from-border (pole of inaccessibility) gives strong interior candidate centers
     dist = {}
     q = deque()
     for h in best_comp:
-        is_edge = False
         for d in range(6):
-            nb = int(nbrs[h, d])
-            if nb not in comp_set:
-                is_edge = True
+            if int(nbrs[h, d]) not in comp_set:
+                dist[h] = 0
+                q.append(h)
                 break
-        if is_edge:
-            dist[h] = 0
-            q.append(h)
     while q:
         cur = q.popleft()
         nd = dist[cur] + 1
@@ -310,28 +323,143 @@ def largest_component_label_pos(hexes: np.ndarray, nbrs: np.ndarray):
                 dist[nb] = nd
                 q.append(nb)
 
-    if not dist:
-        center_h = best_comp[0]
-        max_d = 1
-    else:
-        max_d = max(dist.values())
-        # Average top interior hexes (dist >= max_d - 1) for rock-steady visual centroid
-        top_hexes = np.array([h for h, dv in dist.items() if dv >= max(0, max_d - 1)], dtype=np.int32)
-        rows = top_hexes // MAP_W
-        cols = top_hexes - rows * MAP_W
-        mc = wrapped_mean_col(cols)
-        mr = float(np.mean(rows))
-        wx = (mc + 0.5) % MAP_W
-        wy = mr * HEX_DY + HEX_R
-        # Compute horizontal span of largest component for label font scaling
-        all_rows = np.array(best_comp, dtype=np.int32) // MAP_W
-        all_cols = np.array(best_comp, dtype=np.int32) - all_rows * MAP_W
-        span = math.sqrt(len(best_comp))
-        return round(wx, 2), round(wy, 2), round(span, 2)
+    max_d = max(dist.values()) if dist else 0
+    # Candidate anchor centers: centroid + deepest interior pole(s)
+    anchors = [(0.0, 0.0)]
+    if dist:
+        deep = [h for h, dv in dist.items() if dv >= max(0, max_d - 1)]
+        d_arr = np.array(deep, dtype=np.int32)
+        dr = d_arr // MAP_W
+        dc = d_arr - dr * MAP_W
+        dxs = dc.astype(np.float64) + (dr & 1) * 0.5 + 0.5 - (mc + 0.5)
+        dxs = np.where(dxs > MAP_W * 0.5, dxs - MAP_W, np.where(dxs < -MAP_W * 0.5, dxs + MAP_W, dxs))
+        dys = dr.astype(np.float64) * HEX_DY + HEX_R - my
+        anchors.append((float(np.mean(dxs)), float(np.mean(dys))))
+        # Pick the single deepest hex as well
+        deepest_h = max(dist.keys(), key=lambda h: dist[h])
+        hr0 = deepest_h // MAP_W
+        hc0 = deepest_h - hr0 * MAP_W
+        hx0 = hc0 + (hr0 & 1) * 0.5 + 0.5 - (mc + 0.5)
+        if hx0 > MAP_W * 0.5: hx0 -= MAP_W
+        elif hx0 < -MAP_W * 0.5: hx0 += MAP_W
+        hy0 = hr0 * HEX_DY + HEX_R - my
+        anchors.append((hx0, hy0))
 
-    r0 = center_h // MAP_W
-    c0 = center_h - r0 * MAP_W
-    return round(c0 + 0.5, 2), round(r0 * HEX_DY + HEX_R, 2), round(math.sqrt(len(best_comp)), 2)
+    # PCA principal axis of landmass
+    pca_angle = 0.0
+    elongation = 1.0
+    if len(best_comp) >= 4:
+        cov_xx = float(np.mean(dx * dx))
+        cov_yy = float(np.mean(dy * dy))
+        cov_xy = float(np.mean(dx * dy))
+        tr = cov_xx + cov_yy
+        det_term = math.sqrt(max(0.0, (cov_xx - cov_yy) ** 2 + 4.0 * cov_xy * cov_xy))
+        lam1 = 0.5 * (tr + det_term)
+        lam2 = max(1e-6, 0.5 * (tr - det_term))
+        elongation = math.sqrt(lam1 / lam2)
+        pca_angle = 0.5 * math.atan2(2.0 * cov_xy, cov_xx - cov_yy)
+        # Keep text readable left-to-right within [-72 deg, +72 deg]
+        while pca_angle > math.pi * 0.5:
+            pca_angle -= math.pi
+        while pca_angle < -math.pi * 0.5:
+            pca_angle += math.pi
+        max_rad = math.radians(72.0)
+        pca_angle = max(-max_rad, min(max_rad, pca_angle))
+
+    # Build fast occupancy lookup in local grid around component
+    def is_inside(lx_rel: float, ly_rel: float) -> bool:
+        wx_abs = (mc + 0.5 + lx_rel) % MAP_W
+        wy_abs = my + ly_rel
+        px = wx_abs - 0.5
+        py = wy_abs - HEX_R
+        qf = px - py / SQRT3
+        rf = (2.0 / SQRT3) * py
+        sf = -qf - rf
+        q0, r0, s0 = round(qf), round(rf), round(sf)
+        qd, rd, sd = abs(q0 - qf), abs(r0 - rf), abs(s0 - sf)
+        if qd > rd and qd > sd:
+            q0 = -r0 - s0
+        elif rd > sd:
+            r0 = -q0 - s0
+        row_i = int(r0)
+        if row_i < 0 or row_i >= MAP_H:
+            return False
+        col_i = (int(q0) + ((row_i - (row_i & 1)) >> 1)) % MAP_W
+        return (row_i * MAP_W + col_i) in comp_set
+
+    # Candidate angles: prefer crisp horizontal when nearly compact, plus PCA & gentle tilts
+    cand_angles = [0.0]
+    if abs(pca_angle) > math.radians(8.0):
+        cand_angles.append(pca_angle)
+        for delta in (-0.22, 0.22):
+            a = max(-math.radians(72.0), min(math.radians(72.0), pca_angle + delta))
+            cand_angles.append(a)
+    else:
+        cand_angles.extend([-0.26, 0.26])
+
+    span_est = math.sqrt(len(best_comp))
+    best_score = -1.0
+    best_res = (0.0, 0.0, 0.0, max(1.6, span_est * 0.7), max(0.6, span_est * 0.22))
+
+    # For each (anchor, angle), binary-search maximum font height h where the full text box
+    # (width = h * text_aspect, height = h) stays inside the country's borders!
+    sample_us = (-0.48, -0.24, 0.0, 0.24, 0.48)
+    sample_vs = (-0.42, 0.0, 0.42)
+
+    for ax, ay in anchors:
+        if not is_inside(ax, ay):
+            continue
+        for ang in cand_angles:
+            ca, sa = math.cos(ang), math.sin(ang)
+            # First walk along +u and -u from anchor to recenter horizontally along the chord
+            step = max(0.35, span_est * 0.04)
+            u_pos = 0.0
+            while u_pos < span_est * 2.2 and is_inside(ax + (u_pos + step) * ca, ay + (u_pos + step) * sa):
+                u_pos += step
+            u_neg = 0.0
+            while u_neg < span_est * 2.2 and is_inside(ax - (u_neg + step) * ca, ay - (u_neg + step) * sa):
+                u_neg += step
+            u_shift = 0.5 * (u_pos - u_neg)
+            cx = ax + u_shift * ca
+            cy = ay + u_shift * sa
+            if not is_inside(cx, cy):
+                cx, cy = ax, ay
+
+            # Binary-search max inscribed font height h
+            lo = 0.35
+            hi = max(1.0, min(span_est * 1.4, (u_pos + u_neg) / max(1.5, text_aspect)))
+            for _ in range(9):
+                mid = 0.5 * (lo + hi)
+                bw = mid * text_aspect
+                bh = mid * 1.05
+                ok = True
+                for su in sample_us:
+                    for sv in sample_vs:
+                        u = su * bw
+                        v = sv * bh
+                        if not is_inside(cx + u * ca - v * sa, cy + u * sa + v * ca):
+                            ok = False
+                            break
+                    if not ok:
+                        break
+                if ok:
+                    lo = mid
+                else:
+                    hi = mid
+
+            # Mild preference for horizontal unless angling gives meaningfully larger fit (HOI4 feel!)
+            horiz_bonus = 1.12 if abs(ang) < 0.05 else (1.04 if abs(ang) < 0.35 else 1.0)
+            score = lo * horiz_bonus
+            if score > best_score:
+                best_score = score
+                # Apply modest 0.90 inner padding so stroke outlines never touch national borders
+                fit_h = lo * 0.90
+                best_res = (cx, cy, ang, fit_h * text_aspect, fit_h)
+
+    cx, cy, ang, bw, bh = best_res
+    wx_final = (mc + 0.5 + cx) % MAP_W
+    wy_final = my + cy
+    return round(wx_final, 2), round(wy_final, 2), round(ang, 4), round(bw, 2), round(bh, 2)
 
 
 def target_district_count(n_hexes: int, pop: int) -> int:
@@ -750,58 +878,53 @@ def main():
             groups[rid].append(h_i)
 
         # Merge tiny regions / over-fragmented countries down to target_d using longest-shared-border adjacency
+        # NEVER merge disconnected exclaves or major islands (>= 5 hexes, e.g. Kaliningrad, Sicily, Sardinia, Corsica, Hawaii)
         min_hexes = max(12, int(len(c_hexes) / (target_d * 2.4)))
+        protected_exclaves = set()
+        for rid, hlist in groups.items():
+            if len(hlist) < 5:
+                continue
+            has_same_country_nbr = False
+            for h_i in hlist:
+                for d in range(6):
+                    nb = int(nbrs[h_i, d])
+                    if nb in local_label and local_label[nb] != rid:
+                        has_same_country_nbr = True
+                        break
+                if has_same_country_nbr:
+                    break
+            if not has_same_country_nbr:
+                protected_exclaves.add(rid)
+
         while len(groups) > 1:
-            # Find smallest group that is either below min_hexes OR needed to reach target_d
-            rids_sorted = sorted(groups.keys(), key=lambda r: len(groups[r]))
+            mergeable = [r for r in groups.keys() if r not in protected_exclaves]
+            if len(mergeable) <= 1:
+                break
+            rids_sorted = sorted(mergeable, key=lambda r: len(groups[r]))
             smallest = rids_sorted[0]
-            if len(groups) <= target_d and len(groups[smallest]) >= min_hexes:
+            if len(mergeable) <= target_d and len(groups[smallest]) >= min_hexes:
                 break
 
-            # Find adjacent group inside same country with most shared hex edges
             edge_votes = Counter()
             for h_i in groups[smallest]:
                 for d in range(6):
                     nb = int(nbrs[h_i, d])
                     if nb in local_label:
                         nrid = local_label[nb]
-                        if nrid != smallest:
+                        if nrid != smallest and nrid not in protected_exclaves:
                             edge_votes[nrid] += 1
 
             if edge_votes:
-                # Prefer merging with neighbor that keeps sizes balanced (longest shared border, slight bias to smaller neighbor)
                 partner = max(edge_votes.keys(), key=lambda r: edge_votes[r] / math.sqrt(len(groups[r]) + 10))
             else:
-                # Isolated island (like Hawaii/Sicily/Sardinia/Corsica/Kaliningrad/Alaska/Greenland) — KEEP SEPARATE if >= 6 hexes!
-                if len(groups[smallest]) >= 6 and len(groups) <= target_d + 4:
-                    # Try merging next smallest connected group instead
-                    merged_other = False
-                    for cand in rids_sorted[1:]:
-                        if len(groups) <= target_d and len(groups[cand]) >= min_hexes:
-                            break
-                        ev = Counter()
-                        for h_i in groups[cand]:
-                            for d in range(6):
-                                nb = int(nbrs[h_i, d])
-                                if nb in local_label and local_label[nb] != cand:
-                                    ev[local_label[nb]] += 1
-                        if ev:
-                            partner = max(ev.keys(), key=lambda r: ev[r] / math.sqrt(len(groups[r]) + 10))
-                            smallest = cand
-                            merged_other = True
-                            break
-                    if not merged_other:
-                        break
-                else:
-                    # Tiny islet (<6 hexes) attaches to nearest group by geographic centroid
-                    sh = np.array(groups[smallest], dtype=np.int32)
-                    slon, slat = float(np.mean(lons[sh])), float(np.mean(lats[sh]))
-                    partner = min(
-                        (r for r in groups if r != smallest),
-                        key=lambda r: (float(np.mean(lons[groups[r]])) - slon) ** 2 + (float(np.mean(lats[groups[r]])) - slat) ** 2,
-                    )
+                # Tiny disconnected islet (<5 hexes) attaches to nearest group by centroid
+                sh = np.array(groups[smallest], dtype=np.int32)
+                slon, slat = float(np.mean(lons[sh])), float(np.mean(lats[sh]))
+                partner = min(
+                    (r for r in groups if r != smallest),
+                    key=lambda r: (float(np.mean(lons[groups[r]])) - slon) ** 2 + (float(np.mean(lats[groups[r]])) - slat) ** 2,
+                )
 
-            # Keep the more populous region's official name
             pop_s = int(np.sum(base_pop[groups[smallest]], dtype=np.uint64))
             pop_p = int(np.sum(base_pop[groups[partner]], dtype=np.uint64))
             if pop_s > pop_p:
@@ -874,7 +997,9 @@ def main():
             if not cap_name:
                 cap_name = meta["name"]
         cap_dist = int(district_id_grid[cap_hex])
-        lx, ly, lspan = largest_component_label_pos(c_hexes, nbrs)
+        # Approximate uppercase condensed-sans aspect ratio (~0.64 * charCount)
+        text_aspect = max(1.8, len(meta["name"]) * 0.64)
+        lx, ly, la, lw, lh = largest_component_label_box(c_hexes, nbrs, text_aspect)
         rgb = country_colors[cid]
         countries_meta.append({
             "id": cid,
@@ -891,7 +1016,9 @@ def main():
             "d": len(country_dist_ids[cid]),
             "lx": lx,
             "ly": ly,
-            "ls": lspan,
+            "la": la,
+            "lw": lw,
+            "lh": lh,
         })
 
     print("[6/6] Updating data/world_hexes.bin.gz & Writing data/world_meta.json.gz...")

@@ -309,23 +309,30 @@ void main() {
       uint nCtrl = npol.g;
       uint nDist = npol.b;
 
-      bool ownerDiff = (ownerId != nOwner);
       bool ctrlDiff = (ctrlId != nCtrl);
       bool distDiff = (distId != nDist);
+      bool nOccupied = (nOwner > 0u) && (nCtrl > 0u) && (nOwner != nCtrl);
 
-      if (ownerDiff) {
+      // Active red frontline ONLY between an occupied hex and the country whose land is being occupied
+      bool isFront = ctrlDiff && (
+        (isOccupied && (nCtrl == ownerId)) ||
+        (nOccupied && (ctrlId == nOwner))
+      );
+
+      // Black border separates differing controllers (no black border between occupier & its occupied zone!)
+      if (ctrlDiff && !isFront) {
         float cW = clamp(pxWorld * 1.85, 0.045, 0.22);
         countryBorder = max(countryBorder, 1.0 - smoothstep(cW * 0.30, cW, eDist));
         float bandW = clamp(pxWorld * 6.5, 0.22, 0.48);
         countryInnerBand = max(countryInnerBand, 1.0 - smoothstep(0.0, bandW, eDist));
       }
 
-      if (ctrlDiff && (isOccupied || (nOwner != nCtrl))) {
+      if (isFront) {
         float fW = clamp(pxWorld * 2.45, 0.065, 0.28);
         frontlineBorder = max(frontlineBorder, 1.0 - smoothstep(fW * 0.25, fW, eDist));
       }
 
-      if (distDiff && !ownerDiff) {
+      if (distDiff && !ctrlDiff) {
         float dW = clamp(pxWorld * (uMapMode == 1 ? 1.35 : 0.95), 0.025, 0.14);
         districtBorder = max(districtBorder, 1.0 - smoothstep(dW * 0.30, dW, eDist));
       }
@@ -345,18 +352,23 @@ void main() {
   vec3 color;
 
   if (uMapMode == 0) {
-    // POLITICAL MODE: Terrain relief + HOI4-style translucent country fill (stronger near borders!)
+    // POLITICAL MODE: Vivid saturated countries zoomed out -> translucent terrain reveal zoomed in
     if (isLand && ownerId > 0u) {
+      float zoomT = smoothstep(2.4, 18.0, uZoom);
       vec3 cCol = fetchCountryColor(ownerId);
+      // Dial saturation up when zoomed out, down when zoomed in
+      float luma = dot(cCol, vec3(0.299, 0.587, 0.114));
+      cCol = clamp(mix(vec3(luma), cCol, mix(1.48, 0.86, zoomT)), 0.0, 1.0);
       if (isOccupied) {
         vec3 occCol = fetchCountryColor(ctrlId);
-        // 45-degree screen-space tactical occupation hatching
+        float occLuma = dot(occCol, vec3(0.299, 0.587, 0.114));
+        occCol = clamp(mix(vec3(occLuma), occCol, mix(1.45, 0.95, zoomT)), 0.0, 1.0);
         float stripe = step(0.5, fract((fragPx.x + fragPx.y) / 10.0));
-        cCol = mix(cCol, occCol * 1.15, stripe * 0.82);
+        cCol = mix(cCol, occCol * 1.12, stripe * 0.84);
       }
-      // Zoom-adaptive transparency: vivid countries zoomed out, more terrain visible zoomed in
-      float zoomFade = mix(0.68, 0.44, smoothstep(5.0, 22.0, uZoom));
-      float fillAlpha = clamp(zoomFade + countryInnerBand * 0.22, 0.35, 0.86);
+      // Dial opacity up when zoomed out (0.82), down when zoomed in (0.28) while keeping a crisp border band
+      float baseAlpha = mix(0.82, 0.28, zoomT);
+      float fillAlpha = clamp(baseAlpha + countryInnerBand * mix(0.14, 0.30, zoomT), 0.24, 0.92);
       color = mix(terrainCol, cCol, fillAlpha);
       if (isSelDist) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);
     } else {

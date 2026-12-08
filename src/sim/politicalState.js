@@ -23,7 +23,9 @@ export class PoliticalState {
       gdpEst: c.gdp,
       labelX: c.lx,
       labelY: c.ly,
-      labelSpan: c.ls,
+      labelAngle: c.la || 0,
+      labelW: c.lw || 4,
+      labelH: c.lh || 1,
       // Live mutable aggregates
       hexCount: 0,
       controlledHexCount: 0,

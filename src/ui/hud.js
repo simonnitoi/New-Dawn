@@ -212,7 +212,6 @@ export class Step2HUD {
       });
     };
     wireToggle('toggle-countries', 'showCountries');
-    wireToggle('toggle-districts', 'showDistricts');
     wireToggle('toggle-cities', 'showCities');
     wireToggle('toggle-graticule', 'showGraticule');
   }
