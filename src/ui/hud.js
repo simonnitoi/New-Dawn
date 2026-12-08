@@ -307,7 +307,7 @@ export class Step2HUD {
     const pInfo = this.political.getHexInfo(idx);
 
     this.renderer.selectedDistrict = pInfo?.district ? pInfo.district.id : 0;
-    this.renderer.selectedCountry = pInfo?.owner ? pInfo.owner.id : 0;
+    this.renderer.selectedCountry = pInfo?.controller ? pInfo.controller.id : 0;
     this.elDossierCoord.textContent = `HEX [${hex.col}, ${hex.row}]`;
 
     let headerHtml = '';

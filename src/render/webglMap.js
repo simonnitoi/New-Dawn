@@ -61,6 +61,7 @@ export class WebGLHexMap {
       uSelectedHex: gl.getUniformLocation(prog, 'uSelectedHex'),
       uSelectedDistrict: gl.getUniformLocation(prog, 'uSelectedDistrict'),
       uSelectedCountry: gl.getUniformLocation(prog, 'uSelectedCountry'),
+      uFocusedCountry: gl.getUniformLocation(prog, 'uFocusedCountry'),
       uTime: gl.getUniformLocation(prog, 'uTime'),
     };
 
@@ -78,6 +79,7 @@ export class WebGLHexMap {
     this.selectedHex = { col: -1, row: -1 };
     this.selectedDistrict = 0;
     this.selectedCountry = 0;
+    this.focusedCountry = 0;
     this.cssWidth = 1;
     this.cssHeight = 1;
   }
@@ -203,6 +205,7 @@ export class WebGLHexMap {
     gl.uniform2i(this.uniforms.uSelectedHex, this.selectedHex.col, this.selectedHex.row);
     gl.uniform1i(this.uniforms.uSelectedDistrict, this.selectedDistrict);
     gl.uniform1i(this.uniforms.uSelectedCountry, this.selectedCountry);
+    gl.uniform1i(this.uniforms.uFocusedCountry, this.focusedCountry);
     gl.uniform1f(this.uniforms.uTime, timeSec);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -82,7 +82,7 @@ export class TacticalOverlay {
     this.canvas.height = Math.round(this.cssHeight * this.dpr);
   }
 
-  render(camera, mapMode = MAP_MODE.POLITICAL) {
+  render(camera, mapMode = MAP_MODE.POLITICAL, focusedCountryId = 0) {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
@@ -101,7 +101,7 @@ export class TacticalOverlay {
 
     const countryBoxes = [];
     if (this.showCountries && this.countries.length > 0 && mapMode !== MAP_MODE.DISTRICTS) {
-      this._drawCountryLabels(ctx, camera, mapMode, countryBoxes);
+      this._drawCountryLabels(ctx, camera, mapMode, countryBoxes, focusedCountryId);
     }
 
     if (visibleCities.length > 0) {
@@ -145,14 +145,14 @@ export class TacticalOverlay {
     ctx.restore();
   }
 
-  _drawCountryLabels(ctx, camera, mapMode, placedBoxes) {
+  _drawCountryLabels(ctx, camera, mapMode, placedBoxes, focusedCountryId = 0) {
     const zoom = camera.zoom;
     // Uniform opacity curve for ALL country names (every nation fades smoothly together!)
     const globalZoomFade = 1.0 - smoothstep(7.5, 14.5, zoom);
     if (globalZoomFade <= 0.02) return;
 
     const modeAlpha = mapMode === MAP_MODE.POLITICAL ? 0.92 : 0.62;
-    const alpha = globalZoomFade * modeAlpha;
+    const baseAlpha = globalZoomFade * modeAlpha;
     const halfWorldW = (this.cssWidth * 0.5) / zoom;
     const minWrap = Math.floor((camera.x - halfWorldW) / WORLD_W);
     const maxWrap = Math.ceil((camera.x + halfWorldW) / WORLD_W);
@@ -166,6 +166,11 @@ export class TacticalOverlay {
       const c = entry.ref;
       if (c.hexCount === 0) continue;
 
+      const isFocused = focusedCountryId > 0 && c.id === focusedCountryId;
+      const alpha = focusedCountryId > 0
+        ? (isFocused ? Math.min(1.0, baseAlpha * 1.15) : baseAlpha * 0.22)
+        : baseAlpha;
+
       // Exact painted-on-map size strictly fitted inside the country's inscribed rotated box
       const fontSize = entry.worldFontH * zoom;
       if (fontSize < 6.0) continue;
@@ -173,7 +178,6 @@ export class TacticalOverlay {
       const textW = fontSize * entry.aspect;
       const ca = Math.abs(Math.cos(entry.angle));
       const sa = Math.abs(Math.sin(entry.angle));
-      // Axis-aligned bounding box of rotated text for city-label priority protection
       const aabbHalfW = (textW * ca + fontSize * sa) * 0.5 + 3;
       const aabbHalfH = (textW * sa + fontSize * ca) * 0.5 + 2;
 
@@ -192,7 +196,9 @@ export class TacticalOverlay {
         ctx.lineWidth = Math.max(1.8, Math.min(5.0, fontSize * 0.16));
         ctx.strokeStyle = `rgba(7, 11, 15, ${(0.86 * alpha).toFixed(2)})`;
         ctx.strokeText(entry.upper, 0, 0);
-        ctx.fillStyle = `rgba(234, 240, 244, ${(0.95 * alpha).toFixed(2)})`;
+        ctx.fillStyle = isFocused
+          ? `rgba(255, 236, 170, ${(0.98 * alpha).toFixed(2)})`
+          : `rgba(234, 240, 244, ${(0.95 * alpha).toFixed(2)})`;
         ctx.fillText(entry.upper, 0, 0);
         ctx.restore();
       }

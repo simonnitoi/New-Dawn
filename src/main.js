@@ -69,7 +69,27 @@ async function bootstrap() {
     let isPainting = false;
     let lastMoveTime = performance.now();
 
+    viewport.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+
     viewport.addEventListener('mousedown', (e) => {
+      // Right-click: toggle Country Focus spotlight (highlights entire controlling country & fades others)
+      if (e.button === 2) {
+        const hit = camera.screenToHex(e.clientX, e.clientY);
+        if (hit.idx >= 0) {
+          const ctrlId = political.controllerId[hit.idx];
+          if (ctrlId > 0) {
+            renderer.focusedCountry = (renderer.focusedCountry === ctrlId) ? 0 : ctrlId;
+          } else {
+            renderer.focusedCountry = 0;
+          }
+        } else {
+          renderer.focusedCountry = 0;
+        }
+        return;
+      }
+
       if (e.button !== 0 && e.button !== 1) return;
       const paintingMode = (e.button === 0 && hud.brushMode !== 'inspect');
       if (paintingMode) {
@@ -166,6 +186,7 @@ async function bootstrap() {
       else if (e.key === 'Escape') {
         hud.setBrushMode('inspect');
         renderer.selectedHex = { col: -1, row: -1 };
+        renderer.focusedCountry = 0;
         hud.inspectHex(null);
       }
     });
@@ -193,7 +214,7 @@ async function bootstrap() {
         renderer.uploadPoliticalState(political);
       }
       renderer.render(camera, ts * 0.001);
-      overlay.render(camera, renderer.mapMode);
+      overlay.render(camera, renderer.mapMode, renderer.focusedCountry);
 
       fpsAccum += dt;
       fpsFrames++;

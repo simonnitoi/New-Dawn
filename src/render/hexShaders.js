@@ -40,6 +40,7 @@ uniform ivec2 uHoverHex;
 uniform ivec2 uSelectedHex;
 uniform int   uSelectedDistrict;
 uniform int   uSelectedCountry;
+uniform int   uFocusedCountry;
 uniform float uTime;
 
 const int   MAP_W     = 800;
@@ -264,10 +265,14 @@ void main() {
   float frontlineBorder = 0.0;
   float districtBorder = 0.0;
   float selDistrictEdge = 0.0;
+  float selCountryEdge = 0.0;
+  float focusCountryEdge = 0.0;
   vec2 grad = vec2(0.0);
 
   bool oddRow = ((row & 1) == 1);
   bool isSelDist = isLand && (uSelectedDistrict > 0) && (int(distId) == uSelectedDistrict);
+  bool isSelCountry = isLand && (uSelectedCountry > 0) && (int(ctrlId) == uSelectedCountry);
+  bool isFocusCountry = isLand && (uFocusedCountry > 0) && (int(ctrlId) == uFocusedCountry);
 
   for (int d = 0; d < 6; d++) {
     float eDist = 0.5 - dot(local, EDGE_NORM[d]);
@@ -341,9 +346,29 @@ void main() {
         float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
         selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
       }
-    } else if (isSelDist && (!inBounds || !nLand)) {
-      float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
-      selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
+
+      if (isSelCountry && int(nCtrl) != uSelectedCountry) {
+        float scW = clamp(pxWorld * 2.4, 0.06, 0.28);
+        selCountryEdge = max(selCountryEdge, 1.0 - smoothstep(scW * 0.28, scW, eDist));
+      }
+
+      if (isFocusCountry && int(nCtrl) != uFocusedCountry) {
+        float fcW = clamp(pxWorld * 2.8, 0.075, 0.34);
+        focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(fcW * 0.25, fcW, eDist));
+      }
+    } else {
+      if (isSelDist && (!inBounds || !nLand)) {
+        float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
+        selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
+      }
+      if (isSelCountry && (!inBounds || !nLand)) {
+        float scW = clamp(pxWorld * 2.4, 0.06, 0.28);
+        selCountryEdge = max(selCountryEdge, 1.0 - smoothstep(scW * 0.28, scW, eDist));
+      }
+      if (isFocusCountry && (!inBounds || !nLand)) {
+        float fcW = clamp(pxWorld * 2.8, 0.075, 0.34);
+        focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(fcW * 0.25, fcW, eDist));
+      }
     }
   }
 
@@ -356,7 +381,6 @@ void main() {
     if (isLand && ownerId > 0u) {
       float zoomT = smoothstep(11.0, 44.0, uZoom);
       vec3 cCol = fetchCountryColor(ownerId);
-      // Keep saturation strong until zoomed deep into tactical hex view
       float luma = dot(cCol, vec3(0.299, 0.587, 0.114));
       cCol = clamp(mix(vec3(luma), cCol, mix(1.48, 0.90, zoomT)), 0.0, 1.0);
       if (isOccupied) {
@@ -366,13 +390,27 @@ void main() {
         float stripe = step(0.5, fract((fragPx.x + fragPx.y) / 10.0));
         cCol = mix(cCol, occCol * 1.12, stripe * 0.84);
       }
-      // Stay rich (0.80) through global & regional zoom, fading gently down to 0.28 only when zoomed far in
+
       float baseAlpha = mix(0.80, 0.28, zoomT);
       float fillAlpha = clamp(baseAlpha + countryInnerBand * mix(0.14, 0.30, zoomT), 0.24, 0.92);
-      color = mix(terrainCol, cCol, fillAlpha);
+
+      // Right-click Country Focus Mode: spotlight focused country while fading out all other countries' colors
+      if (uFocusedCountry > 0) {
+        if (isFocusCountry) {
+          cCol = clamp(cCol * 1.20 + vec3(0.04, 0.035, 0.02), 0.0, 1.0);
+          fillAlpha = clamp(max(fillAlpha, 0.72) + countryInnerBand * 0.16, 0.55, 0.94);
+          color = mix(terrainCol, cCol, fillAlpha);
+        } else {
+          float tLuma = dot(terrainCol, vec3(0.299, 0.587, 0.114));
+          vec3 mutedTerrain = mix(vec3(tLuma), terrainCol, 0.48) * 0.78;
+          color = mix(mutedTerrain, cCol, 0.04);
+        }
+      } else {
+        color = mix(terrainCol, cCol, fillAlpha);
+      }
       if (isSelDist) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);
     } else {
-      color = terrainCol;
+      color = (uFocusedCountry > 0) ? (terrainCol * 0.86) : terrainCol;
     }
   } else if (uMapMode == 1) {
     // DISTRICTS MODE: Distinct muted harmonic fill per fixed regional district
@@ -384,7 +422,12 @@ void main() {
         float stripe = step(0.5, fract((fragPx.x + fragPx.y) / 10.0));
         dCol = mix(dCol, occCol * 1.15, stripe * 0.78);
       }
-      color = mix(terrainCol, dCol, 0.74);
+      if (uFocusedCountry > 0 && !isFocusCountry) {
+        float tLuma = dot(terrainCol, vec3(0.299, 0.587, 0.114));
+        color = mix(vec3(tLuma), terrainCol, 0.45) * 0.78;
+      } else {
+        color = mix(terrainCol, dCol, isFocusCountry ? 0.82 : 0.74);
+      }
       if (isSelDist) color = mix(color, vec3(0.98, 0.84, 0.42), 0.22);
     } else {
       color = terrainCol * 0.85;
@@ -494,6 +537,17 @@ void main() {
   // Selected Fixed District tactical amber outline
   if (selDistrictEdge > 0.01) {
     color = mix(color, vec3(0.92, 0.74, 0.32), selDistrictEdge * 0.82);
+  }
+
+  // Selected Controlling Country crisp pale-ivory perimeter outline
+  if (selCountryEdge > 0.01) {
+    color = mix(color, vec3(0.93, 0.95, 0.98), selCountryEdge * 0.88);
+  }
+
+  // Right-clicked Focused Country luminous gold-white spotlight outline
+  if (focusCountryEdge > 0.01) {
+    float fPulse = 0.88 + 0.12 * sin(uTime * 3.5);
+    color = mix(color, vec3(1.0, 0.90, 0.56), focusCountryEdge * 0.96 * fPulse);
   }
 
   // Zoom-adaptive crisp hex grid lines
