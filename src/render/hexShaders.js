@@ -352,22 +352,22 @@ void main() {
   vec3 color;
 
   if (uMapMode == 0) {
-    // POLITICAL MODE: Vivid saturated countries zoomed out -> translucent terrain reveal zoomed in
+    // POLITICAL MODE: Vivid saturated countries well into regional zoom -> translucent terrain reveal only on close zoom
     if (isLand && ownerId > 0u) {
-      float zoomT = smoothstep(2.4, 18.0, uZoom);
+      float zoomT = smoothstep(11.0, 44.0, uZoom);
       vec3 cCol = fetchCountryColor(ownerId);
-      // Dial saturation up when zoomed out, down when zoomed in
+      // Keep saturation strong until zoomed deep into tactical hex view
       float luma = dot(cCol, vec3(0.299, 0.587, 0.114));
-      cCol = clamp(mix(vec3(luma), cCol, mix(1.48, 0.86, zoomT)), 0.0, 1.0);
+      cCol = clamp(mix(vec3(luma), cCol, mix(1.48, 0.90, zoomT)), 0.0, 1.0);
       if (isOccupied) {
         vec3 occCol = fetchCountryColor(ctrlId);
         float occLuma = dot(occCol, vec3(0.299, 0.587, 0.114));
-        occCol = clamp(mix(vec3(occLuma), occCol, mix(1.45, 0.95, zoomT)), 0.0, 1.0);
+        occCol = clamp(mix(vec3(occLuma), occCol, mix(1.45, 0.96, zoomT)), 0.0, 1.0);
         float stripe = step(0.5, fract((fragPx.x + fragPx.y) / 10.0));
         cCol = mix(cCol, occCol * 1.12, stripe * 0.84);
       }
-      // Dial opacity up when zoomed out (0.82), down when zoomed in (0.28) while keeping a crisp border band
-      float baseAlpha = mix(0.82, 0.28, zoomT);
+      // Stay rich (0.80) through global & regional zoom, fading gently down to 0.28 only when zoomed far in
+      float baseAlpha = mix(0.80, 0.28, zoomT);
       float fillAlpha = clamp(baseAlpha + countryInnerBand * mix(0.14, 0.30, zoomT), 0.24, 0.92);
       color = mix(terrainCol, cCol, fillAlpha);
       if (isSelDist) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);

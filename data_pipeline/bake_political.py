@@ -7,6 +7,7 @@ Updates districtId inside data/world_hexes.bin.gz and writes data/world_meta.jso
 """
 
 import gzip
+import heapq
 import json
 import math
 import struct
@@ -60,6 +61,65 @@ DEPENDENCY_PARENT = {
     "NFK": "AUS", "HMD": "AUS",
     "ALA": "FIN",
     "CYN": "CYP",
+    "GMB": "SEN",
+    "SAH": "MRT",
+}
+
+# Explicit target district counts for desolate regions (combined) & key countries
+COUNTRY_TARGET_OVERRIDES = {
+    # Desolate Central Asia & Mongolia
+    "MNG": 3, "KAZ": 5, "UZB": 3, "TKM": 2, "KGZ": 2, "TJK": 2,
+    # Desolate Arabia
+    "SAU": 5, "OMN": 2, "YEM": 3, "ARE": 2,
+    # Desolate Sahara
+    "DZA": 4, "LBY": 3, "MLI": 3, "NER": 3, "TCD": 3, "MRT": 3, "SDN": 4, "EGY": 5,
+    # Iceland (split cleanly into 2 organic regions)
+    "ISL": 2,
+    # Russia handled with West-dense / East-desolate regional balancing
+    "RUS": 44,
+}
+
+# Organic named sub-district seeds (lat, lon) for populated Canadian provinces, Greenland & Iceland
+ORGANIC_SUBDIVISIONS = {
+    ("CAN", "British Columbia"): [
+        ("South British Columbia", 49.6, -122.5),
+        ("North British Columbia", 56.2, -124.5),
+    ],
+    ("CAN", "Alberta"): [
+        ("South Alberta", 50.8, -113.8),
+        ("North Alberta", 55.6, -114.5),
+    ],
+    ("CAN", "Saskatchewan"): [
+        ("South Saskatchewan", 50.8, -105.5),
+        ("North Saskatchewan", 56.2, -106.0),
+    ],
+    ("CAN", "Manitoba"): [
+        ("South Manitoba", 50.2, -97.5),
+        ("North Manitoba", 56.5, -97.0),
+    ],
+    ("CAN", "Ontario"): [
+        ("Southern Ontario", 43.7, -80.2),
+        ("Eastern Ontario", 45.4, -76.0),
+        ("Northern Ontario", 49.8, -86.5),
+    ],
+    ("CAN", "Quebec"): [
+        ("Southern Quebec", 45.7, -73.6),
+        ("Quebec & Gaspe", 48.2, -68.8),
+        ("Northern Quebec", 54.5, -72.0),
+    ],
+    ("DNK", "Greenland"): [
+        ("South Greenland", 62.5, -46.5),
+        ("West Greenland", 69.5, -51.5),
+        ("East Greenland", 70.5, -26.5),
+    ],
+    ("ISL", "Iceland"): [
+        ("West Iceland", 64.2, -21.5),
+        ("East Iceland", 65.4, -16.2),
+    ],
+    ("GBR", "England"): [
+        ("Southern England", 51.5, -1.2),
+        ("Northern England", 53.9, -1.8),
+    ],
 }
 
 # Iconic gritty Command-Bunker signature colors for major powers (R, G, B)
@@ -481,45 +541,99 @@ def target_district_count(n_hexes: int, pop: int) -> int:
     return min(52, max(36, round(n_hexes / 260)))
 
 
-def split_giant_district(hexes: np.ndarray, base_name: str, lats: np.ndarray, max_hexes: int = 620):
-    """Split overly giant districts (e.g. Sakha, Nunavut, Alaska, WA) into clean balanced pieces."""
-    # Scale max_hexes at high latitudes so Arctic Miller stretch doesn't over-fragment Alaska/Siberia/Greenland
+def organic_partition_hexes(hexes: np.ndarray, named_seeds: list, nbrs: np.ndarray, elevation: np.ndarray, lons: np.ndarray, lats: np.ndarray, seed_val: int = 2025):
+    """
+    Organic terrain- & noise-warped multi-source Dijkstra partition over a set of hexes.
+    Produces natural, curved, contiguous district borders instead of straight ruler lines.
+    named_seeds: [(name, lat, lon), ...]
+    """
+    if len(hexes) == 0 or len(named_seeds) <= 1:
+        return [(named_seeds[0][0] if named_seeds else "Region", hexes)]
+
+    hex_set = set(int(h) for h in hexes)
+    rng = np.random.default_rng(seed_val)
+    # Pre-assign deterministic organic step jitter per hex
+    hex_noise = {int(h): float(rng.uniform(0.65, 1.45)) for h in hexes}
+
+    # Snap each (lat, lon) anchor to the nearest hex inside hex_set
+    hlons = lons[hexes]
+    hlats = lats[hexes]
+    pq = []
+    owner_label = {}
+    dist_map = {}
+
+    for k, (sname, slat, slon) in enumerate(named_seeds):
+        dlon = hlons - slon
+        dlon = np.where(dlon > 180.0, dlon - 360.0, np.where(dlon < -180.0, dlon + 360.0, dlon))
+        d2 = (dlon * math.cos(math.radians(slat))) ** 2 + (hlats - slat) ** 2
+        best_h = int(hexes[int(np.argmin(d2))])
+        if best_h not in dist_map:
+            dist_map[best_h] = 0.0
+            owner_label[best_h] = k
+            heapq.heappush(pq, (0.0, best_h, k))
+
+    while pq:
+        cost, cur, lbl = heapq.heappop(pq)
+        if cost > dist_map.get(cur, 1e18) + 1e-6:
+            continue
+        cur_elev = float(elevation[cur])
+        for d in range(6):
+            nb = int(nbrs[cur, d])
+            if nb not in hex_set:
+                continue
+            step_cost = hex_noise[nb] + abs(float(elevation[nb]) - cur_elev) * 0.025
+            nc = cost + step_cost
+            if nc < dist_map.get(nb, 1e18):
+                dist_map[nb] = nc
+                owner_label[nb] = lbl
+                heapq.heappush(pq, (nc, nb, lbl))
+
+    # Any disconnected sub-island inside hex_set attaches to nearest seed by geographic distance
+    buckets = defaultdict(list)
+    for h in hexes:
+        hi = int(h)
+        if hi in owner_label:
+            buckets[owner_label[hi]].append(hi)
+        else:
+            best_k = min(
+                range(len(named_seeds)),
+                key=lambda k: (lons[hi] - named_seeds[k][2]) ** 2 + (lats[hi] - named_seeds[k][1]) ** 2,
+            )
+            buckets[best_k].append(hi)
+
+    out = []
+    for k, (sname, _, _) in enumerate(named_seeds):
+        if buckets[k]:
+            out.append((sname, np.array(buckets[k], dtype=np.int32)))
+    return out
+
+
+def split_giant_district(hexes: np.ndarray, base_name: str, lats: np.ndarray, lons: np.ndarray, nbrs: np.ndarray, elevation: np.ndarray, max_hexes: int = 700):
+    """Split overly giant districts organically via noise-warped Dijkstra (zero straight ruler cuts!)."""
     mean_lat = abs(float(np.mean(lats[hexes])))
-    lat_scale = 1.0 / max(0.38, math.cos(math.radians(mean_lat)))
+    lat_scale = 1.0 / max(0.36, math.cos(math.radians(mean_lat)))
     eff_max = int(max_hexes * lat_scale)
     if len(hexes) <= eff_max:
         return [(base_name, hexes)]
 
-    k = min(4, max(2, int(math.ceil(len(hexes) / eff_max))))
+    k = min(3, max(2, int(math.ceil(len(hexes) / eff_max))))
     rows = (hexes // MAP_W).astype(np.float64)
     cols = (hexes - rows * MAP_W).astype(np.float64)
     mc = wrapped_mean_col(cols)
     dx = cols - mc
     dx = np.where(dx > MAP_W * 0.5, dx - MAP_W, np.where(dx < -MAP_W * 0.5, dx + MAP_W, dx))
     dy = (rows - np.mean(rows)) * HEX_DY
-
     wide = np.ptp(dx) >= np.ptp(dy)
     coord = dx if wide else dy
-    quantiles = np.quantile(coord, np.linspace(0.0, 1.0, k + 1))
-    if k == 2:
-        prefixes = ("West", "East") if wide else ("North", "South")
-    elif k == 3:
-        prefixes = ("West", "Central", "East") if wide else ("North", "Central", "South")
-    else:
-        prefixes = ("Far West", "West", "East", "Far East") if wide else ("Far North", "North", "South", "Far South")
+    qs = np.quantile(coord, np.linspace(0.18, 0.82, k))
+    prefixes = (("West", "East") if wide else ("North", "South")) if k == 2 else (("West", "Central", "East") if wide else ("North", "Central", "South"))
 
-    out = []
+    seeds = []
     for i in range(k):
-        lo, hi = quantiles[i], quantiles[i + 1]
-        if i == 0:
-            sub = hexes[coord <= hi]
-        elif i == k - 1:
-            sub = hexes[coord > lo]
-        else:
-            sub = hexes[(coord > lo) & (coord <= hi)]
-        if len(sub) > 0:
-            out.append((f"{prefixes[i]} {base_name}", sub))
-    return out or [(base_name, hexes)]
+        idx_near = int(np.argmin(np.abs(coord - qs[i])))
+        sh = int(hexes[idx_near])
+        seeds.append((f"{prefixes[i]} {base_name}", float(lats[sh]), float(lons[sh])))
+    return organic_partition_hexes(hexes, seeds, nbrs, elevation, lons, lats, seed_val=abs(hash(base_name)) & 0xFFFFFFFF)
 
 
 def main():
@@ -642,8 +756,16 @@ def main():
             best = assigned_idx[int(np.argmin(d2))]
             country_iso_grid[idx] = country_iso_grid[best]
 
+    # Explicit clean manual border polish:
+    # 1) Connect Geneva (413,112) seamlessly to mainland Switzerland via (414,112)
+    if is_land[112 * MAP_W + 414]:
+        country_iso_grid[112 * MAP_W + 414] = "CHE"
+    # 2) Give hex (410,100) cleanly to Belgium
+    if is_land[100 * MAP_W + 410]:
+        country_iso_grid[100 * MAP_W + 410] = "BEL"
+
     # Fold microstates with < 2 hexes (unless iconic strategic states) into neighboring country
-    KEEP_TINY = {"SGP", "LUX", "BHR", "MLT", "BRN", "CYP", "LBN", "KWT", "QAT", "JAM", "TTO", "PSX", "MNE", "DJI", "GMB"}
+    KEEP_TINY = {"SGP", "LUX", "BHR", "MLT", "BRN", "CYP", "LBN", "KWT", "QAT", "JAM", "TTO", "PSX", "MNE", "DJI"}
     counts = Counter(country_iso_grid[is_land])
     for iso, cnt in list(counts.items()):
         if cnt < 2 and iso not in KEEP_TINY:
@@ -777,7 +899,15 @@ def main():
         c_pop = int(np.sum(base_pop[c_hexes], dtype=np.uint64))
         c_name = country_meta_by_iso[iso]["name"]
         iso2 = country_meta_by_iso[iso]["iso2"]
-        target_d = target_district_count(len(c_hexes), c_pop)
+        target_d = COUNTRY_TARGET_OVERRIDES.get(iso, target_district_count(len(c_hexes), c_pop))
+
+        # Special clean organic split for Iceland (2 organic regions across volcanic highlands)
+        if iso == "ISL":
+            for dname, arr in organic_partition_hexes(c_hexes, ORGANIC_SUBDIVISIONS[("ISL", "Iceland")], nbrs, elevation, lons, lats, seed_val=9101):
+                district_id_grid[arr] = next_did
+                districts_list.append((next_did, dname, cid, arr))
+                next_did += 1
+            continue
 
         if target_d <= 1 or len(c_hexes) <= 18:
             # Single-district sovereign nation
@@ -791,7 +921,7 @@ def main():
         raw_names = {}     # raw_id -> name
         raw_next = 1
 
-        # 1) Apply explicit overseas dependency names (e.g. Greenland, Puerto Rico, New Caledonia)
+        # 1) Apply explicit overseas dependency names (e.g. Greenland, Puerto Rico, Western Sahara)
         c_hex_set = set(int(x) for x in c_hexes)
         for dep_name, dmask in dep_subregion_masks.get(iso, []):
             d_hexes = np.nonzero(dmask & (owner_id == cid))[0]
@@ -799,6 +929,15 @@ def main():
                 for h_i in d_hexes:
                     local_label[int(h_i)] = raw_next
                 raw_names[raw_next] = dep_name
+                raw_next += 1
+
+        # 1b) Explicitly separate Angola's northern Cabinda exclave (lat > -5.6) as its own district!
+        if iso == "AGO":
+            cab_hexes = np.array([h_i for h_i in c_hexes if lats[h_i] > -5.6], dtype=np.int32)
+            if len(cab_hexes) >= 2:
+                for h_i in cab_hexes:
+                    local_label[int(h_i)] = raw_next
+                raw_names[raw_next] = "Cabinda"
                 raw_next += 1
 
         # 2) Use Natural Earth 50m admin-1 polygons if available for this country
@@ -877,32 +1016,49 @@ def main():
         for h_i, rid in local_label.items():
             groups[rid].append(h_i)
 
-        # Merge tiny regions / over-fragmented countries down to target_d using longest-shared-border adjacency
-        # NEVER merge disconnected exclaves or major islands (>= 5 hexes, e.g. Kaliningrad, Sicily, Sardinia, Corsica, Hawaii)
+        # Protect disconnected exclaves & major islands from merging into distant mainland districts:
+        #   - Any disconnected group with >= 5 hexes (Kaliningrad, Sicily, Sardinia, Corsica, Hawaii, Greenland, etc.)
+        #   - Any disconnected continental exclave with >= 2 hexes bordering a foreign nation (Cabinda, Nakhchivan, Musandam!)
         min_hexes = max(12, int(len(c_hexes) / (target_d * 2.4)))
         protected_exclaves = set()
         for rid, hlist in groups.items():
-            if len(hlist) < 5:
-                continue
             has_same_country_nbr = False
+            touches_foreign = False
             for h_i in hlist:
                 for d in range(6):
                     nb = int(nbrs[h_i, d])
-                    if nb in local_label and local_label[nb] != rid:
-                        has_same_country_nbr = True
-                        break
-                if has_same_country_nbr:
-                    break
-            if not has_same_country_nbr:
+                    if nb >= 0 and is_land[nb]:
+                        if owner_id[nb] == cid:
+                            if nb in local_label and local_label[nb] != rid:
+                                has_same_country_nbr = True
+                        elif owner_id[nb] > 0:
+                            touches_foreign = True
+            if not has_same_country_nbr and (len(hlist) >= 5 or (len(hlist) >= 2 and touches_foreign)):
                 protected_exclaves.add(rid)
+
+        # Russia-specific East/West regional weighting:
+        #   Western / European Russia (lon < 63E, lat < 63.5N) -> keep smaller detailed districts!
+        #   Desolate Siberia / Far East (lon >= 63E or lat >= 63.5N) -> combine into large sparse districts!
+        def region_merge_priority(rid):
+            arr = groups[rid]
+            sz = len(arr)
+            if iso == "RUS":
+                mlon = float(np.mean(lons[arr]))
+                mlat = float(np.mean(lats[arr]))
+                is_siberia = (mlon >= 63.0) or (mlat >= 63.5)
+                # Make Siberian regions look ~8x smaller to the merger so sparse Siberia combines first
+                # while keeping populated Western Russian oblasts crisp and detailed!
+                return sz * 0.12 if is_siberia else sz * 1.45
+            return float(sz)
 
         while len(groups) > 1:
             mergeable = [r for r in groups.keys() if r not in protected_exclaves]
             if len(mergeable) <= 1:
                 break
-            rids_sorted = sorted(mergeable, key=lambda r: len(groups[r]))
+            rids_sorted = sorted(mergeable, key=region_merge_priority)
             smallest = rids_sorted[0]
-            if len(mergeable) <= target_d and len(groups[smallest]) >= min_hexes:
+            eff_min = 24 if (iso == "RUS" and float(np.mean(lons[groups[smallest]])) < 63.0) else min_hexes
+            if len(mergeable) <= target_d and len(groups[smallest]) >= eff_min:
                 break
 
             edge_votes = Counter()
@@ -915,9 +1071,16 @@ def main():
                             edge_votes[nrid] += 1
 
             if edge_votes:
-                partner = max(edge_votes.keys(), key=lambda r: edge_votes[r] / math.sqrt(len(groups[r]) + 10))
+                # For Russia, prefer merging Siberia with Siberia & West with West
+                if iso == "RUS":
+                    s_sib = (float(np.mean(lons[groups[smallest]])) >= 63.0) or (float(np.mean(lats[groups[smallest]])) >= 63.5)
+                    partner = max(
+                        edge_votes.keys(),
+                        key=lambda r: edge_votes[r] * (2.5 if ((float(np.mean(lons[groups[r]])) >= 63.0 or float(np.mean(lats[groups[r]])) >= 63.5) == s_sib) else 0.5) / math.sqrt(len(groups[r]) + 10),
+                    )
+                else:
+                    partner = max(edge_votes.keys(), key=lambda r: edge_votes[r] / math.sqrt(len(groups[r]) + 10))
             else:
-                # Tiny disconnected islet (<5 hexes) attaches to nearest group by centroid
                 sh = np.array(groups[smallest], dtype=np.int32)
                 slon, slat = float(np.mean(lons[sh])), float(np.mean(lats[sh]))
                 partner = min(
@@ -934,13 +1097,33 @@ def main():
             groups[partner].extend(groups[smallest])
             del groups[smallest]
 
-        # Split overly giant districts with latitude-aware area caps
+        # Organic splits for Canadian southern provinces, Greenland, populated Western Russia, and giant regions
         final_country_districts = []
         for rid, hlist in groups.items():
             arr = np.array(hlist, dtype=np.int32)
             dname = raw_names.get(rid, f"{c_name} Region")
             dname = dname.replace("State of ", "").replace(" City", "").replace(" Oblast", "").strip() or f"{c_name} Region"
-            final_country_districts.extend(split_giant_district(arr, dname, lats, max_hexes=620))
+
+            # Explicit curated organic subdivisions (Southern Canada, Greenland)
+            if (iso, dname) in ORGANIC_SUBDIVISIONS:
+                final_country_districts.extend(
+                    organic_partition_hexes(arr, ORGANIC_SUBDIVISIONS[(iso, dname)], nbrs, elevation, lons, lats, seed_val=abs(hash((iso, dname))) & 0xFFFFFFFF)
+                )
+            elif iso == "RUS":
+                mlon = float(np.mean(lons[arr]))
+                mlat = float(np.mean(lats[arr]))
+                dpop = int(np.sum(base_pop[arr], dtype=np.uint64))
+                # Split large populated Western Russian districts organically into 2-3; keep desolate Siberia huge!
+                if mlon < 63.0 and mlat < 63.5 and (len(arr) > 220 or (len(arr) > 130 and dpop > 3_500_000)):
+                    final_country_districts.extend(split_giant_district(arr, dname, lats, lons, nbrs, elevation, max_hexes=140))
+                else:
+                    # Desolate Siberia: only split truly continental-scale territories (> 2400 hexes)
+                    final_country_districts.extend(split_giant_district(arr, dname, lats, lons, nbrs, elevation, max_hexes=2400))
+            elif iso in ("MNG", "KAZ", "SAU", "DZA", "LBY", "MLI", "NER", "TCD", "MRT", "SDN", "EGY"):
+                # Keep combined desolate regions intact without re-splitting them
+                final_country_districts.append((dname, arr))
+            else:
+                final_country_districts.extend(split_giant_district(arr, dname, lats, lons, nbrs, elevation, max_hexes=700))
 
         # Deduplicate names within the same country
         seen_names = Counter()
@@ -951,6 +1134,17 @@ def main():
             district_id_grid[arr] = next_did
             districts_list.append((next_did, dname, cid, arr))
             next_did += 1
+
+    # Explicit single-hex district polish: give Ottawa (231, 115) cleanly to Eastern Ontario
+    ott_idx = 115 * MAP_W + 231
+    eo_pos = next((i for i, item in enumerate(districts_list) if item[1] == "Eastern Ontario"), None)
+    sq_pos = next((i for i, item in enumerate(districts_list) if item[1] == "Southern Quebec"), None)
+    if eo_pos is not None and sq_pos is not None and district_id_grid[ott_idx] == districts_list[sq_pos][0]:
+        eo_did, eo_name, eo_cid, eo_arr = districts_list[eo_pos]
+        sq_did, sq_name, sq_cid, sq_arr = districts_list[sq_pos]
+        district_id_grid[ott_idx] = eo_did
+        districts_list[eo_pos] = (eo_did, eo_name, eo_cid, np.append(eo_arr, ott_idx))
+        districts_list[sq_pos] = (sq_did, sq_name, sq_cid, sq_arr[sq_arr != ott_idx])
 
     print(f"   -> Fixed Regional Districts created: {len(districts_list):,}")
     assert int(np.sum((district_id_grid == 0) & is_land)) == 0, "Unassigned land hex found!"

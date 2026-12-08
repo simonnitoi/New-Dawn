@@ -91,13 +91,21 @@ export class TacticalOverlay {
       this._drawGraticule(ctx, camera);
     }
 
-    // Shared collision boxes: Country names ALWAYS draw first and claim top naming priority!
+    // Layer order:
+    //   1. City symbols (BEHIND country names so icons never cover country text!)
+    //   2. Country names (top naming priority, uniform opacity, painted in map space)
+    //   3. City text labels (only when zoomed in close, respecting country label boxes)
+    const visibleCities = (this.showCities && this.places.length > 0)
+      ? this._drawCitySymbols(ctx, camera)
+      : [];
+
     const countryBoxes = [];
     if (this.showCountries && this.countries.length > 0 && mapMode !== MAP_MODE.DISTRICTS) {
       this._drawCountryLabels(ctx, camera, mapMode, countryBoxes);
     }
-    if (this.showCities && this.places.length > 0) {
-      this._drawCities(ctx, camera, mapMode, countryBoxes);
+
+    if (visibleCities.length > 0) {
+      this._drawCityLabels(ctx, camera, visibleCities, countryBoxes);
     }
   }
 
@@ -192,10 +200,9 @@ export class TacticalOverlay {
     ctx.restore();
   }
 
-  _drawCities(ctx, camera, mapMode, countryBoxes) {
+  _drawCitySymbols(ctx, camera) {
     const zoom = camera.zoom;
-    // Symbols appear from continental/regional zoom onward; text labels ONLY once zoomed in close!
-    if (zoom < 3.6) return;
+    if (zoom < 3.6) return [];
 
     let minPop = 3_500_000;
     let maxSymbols = 90;
@@ -204,25 +211,15 @@ export class TacticalOverlay {
     if (zoom >= 11.0) { minPop = 250_000;   maxSymbols = 620; showAllCaps = true; }
     if (zoom >= 18.0) { minPop = 0;         maxSymbols = 1200; showAllCaps = true; }
 
-    // City text labels only fade in when zoomed in close (after country names fade down!)
-    const labelAlpha = smoothstep(14.5, 19.5, zoom);
-    const drawLabels = labelAlpha > 0.02;
-
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const fontSize = zoom >= 24 ? 11.5 : 10.5;
-    ctx.font = `600 ${fontSize}px "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
-
     const halfWorldW = (this.cssWidth * 0.5) / zoom;
     const minWrap = Math.floor((camera.x - halfWorldW) / WORLD_W);
     const maxWrap = Math.ceil((camera.x + halfWorldW) / WORLD_W);
 
-    // Clone countryBoxes so country labels ALWAYS keep top priority over any city text
-    const textBoxes = countryBoxes.slice();
     const symbolBoxes = [];
+    const placed = [];
     let drawn = 0;
 
+    ctx.save();
     for (let i = 0; i < this.places.length && drawn < maxSymbols; i++) {
       const p = this.places[i];
       if (p.pop < minPop && !(p.isCapital && showAllCaps)) continue;
@@ -233,7 +230,6 @@ export class TacticalOverlay {
         const sy = this.cssHeight * 0.5 + (p.wy - camera.y) * zoom;
         if (sx < -20 || sx > this.cssWidth + 20 || sy < 44 || sy > this.cssHeight - 36) continue;
 
-        // Prevent overlapping city symbols on top of each other
         const sBox = [sx - 5, sy - 5, sx + 5, sy + 5];
         let symHit = false;
         for (let b = 0; b < symbolBoxes.length; b++) {
@@ -246,7 +242,6 @@ export class TacticalOverlay {
         if (symHit) continue;
         symbolBoxes.push(sBox);
 
-        // Draw tactical city symbol (amber square for capitals, crisp hollow pip for cities)
         if (p.isCapital) {
           ctx.fillStyle = '#0b0f13';
           ctx.fillRect(sx - 3.6, sy - 3.6, 7.2, 7.2);
@@ -261,33 +256,49 @@ export class TacticalOverlay {
           ctx.lineWidth = 1.2;
           ctx.stroke();
         }
+        placed.push({ p, sx, sy });
         drawn++;
+      }
+    }
+    ctx.restore();
+    return placed;
+  }
 
-        // Only draw city text label when zoomed in close AND clear of country labels & other city labels
-        if (drawLabels) {
-          const labelW = ctx.measureText(p.name).width + 12;
-          const tBox = [sx + 4, sy - 8, sx + 4 + labelW, sy + 8];
-          let txtHit = false;
-          for (let b = 0; b < textBoxes.length; b++) {
-            const o = textBoxes[b];
-            if (tBox[0] < o[2] && tBox[2] > o[0] && tBox[1] < o[3] && tBox[3] > o[1]) {
-              txtHit = true;
-              break;
-            }
-          }
-          if (!txtHit) {
-            textBoxes.push(tBox);
-            const tx = sx + 7;
-            ctx.lineWidth = 2.8;
-            ctx.strokeStyle = `rgba(9, 13, 17, ${(0.86 * labelAlpha).toFixed(2)})`;
-            ctx.strokeText(p.name, tx, sy);
-            ctx.fillStyle = p.isCapital
-              ? `rgba(229, 212, 161, ${labelAlpha.toFixed(2)})`
-              : `rgba(207, 215, 221, ${labelAlpha.toFixed(2)})`;
-            ctx.fillText(p.name, tx, sy);
-          }
+  _drawCityLabels(ctx, camera, visibleCities, countryBoxes) {
+    const zoom = camera.zoom;
+    const labelAlpha = smoothstep(14.5, 19.5, zoom);
+    if (labelAlpha <= 0.02) return;
+
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const fontSize = zoom >= 24 ? 11.5 : 10.5;
+    ctx.font = `600 ${fontSize}px "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
+
+    const textBoxes = countryBoxes.slice();
+    for (let i = 0; i < visibleCities.length; i++) {
+      const { p, sx, sy } = visibleCities[i];
+      const labelW = ctx.measureText(p.name).width + 12;
+      const tBox = [sx + 4, sy - 8, sx + 4 + labelW, sy + 8];
+      let txtHit = false;
+      for (let b = 0; b < textBoxes.length; b++) {
+        const o = textBoxes[b];
+        if (tBox[0] < o[2] && tBox[2] > o[0] && tBox[1] < o[3] && tBox[3] > o[1]) {
+          txtHit = true;
+          break;
         }
       }
+      if (txtHit) continue;
+      textBoxes.push(tBox);
+
+      const tx = sx + 7;
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = `rgba(9, 13, 17, ${(0.86 * labelAlpha).toFixed(2)})`;
+      ctx.strokeText(p.name, tx, sy);
+      ctx.fillStyle = p.isCapital
+        ? `rgba(229, 212, 161, ${labelAlpha.toFixed(2)})`
+        : `rgba(207, 215, 221, ${labelAlpha.toFixed(2)})`;
+      ctx.fillText(p.name, tx, sy);
     }
     ctx.restore();
   }
