@@ -99,16 +99,18 @@ export class TacticalOverlay {
 
   _drawCities(ctx, camera) {
     const zoom = camera.zoom;
-    // Progressive density by zoom so global view stays clean and close-ups feel rich
-    let minPop = 6_500_000;
-    let maxLabels = 26;
-    if (zoom >= 4.5) { minPop = 2_400_000; maxLabels = 75; }
-    if (zoom >= 9.0) { minPop = 800_000; maxLabels = 160; }
-    if (zoom >= 16.0) { minPop = 0; maxLabels = 240; }
+    // Progressive density by zoom so global view stays clean and zooming in reveals ~1,000+ cities
+    let minPop = 5_000_000;
+    let maxLabels = 42;
+    let showAllCaps = false;
+    if (zoom >= 3.4) { minPop = 1_600_000; maxLabels = 130; }
+    if (zoom >= 6.5) { minPop = 450_000;   maxLabels = 360; showAllCaps = true; }
+    if (zoom >= 12.0) { minPop = 120_000;  maxLabels = 700; showAllCaps = true; }
+    if (zoom >= 20.0) { minPop = 0;        maxLabels = 1200; showAllCaps = true; }
 
     ctx.save();
     ctx.textBaseline = 'middle';
-    const fontSize = zoom >= 20 ? 11.5 : 10.5;
+    const fontSize = zoom >= 16 ? 11.5 : 10.5;
     ctx.font = `600 ${fontSize}px "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
 
     // Repeat copies across cylindrical wraps that intersect the viewport
@@ -121,7 +123,7 @@ export class TacticalOverlay {
 
     for (let i = 0; i < this.places.length && drawn < maxLabels; i++) {
       const p = this.places[i];
-      if (p.pop < minPop && !(p.isCapital && zoom >= 16)) continue;
+      if (p.pop < minPop && !(p.isCapital && showAllCaps)) continue;
 
       for (let wrap = minWrap; wrap <= maxWrap; wrap++) {
         const wx = p.wx + wrap * WORLD_W;

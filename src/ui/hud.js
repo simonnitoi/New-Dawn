@@ -7,14 +7,14 @@ import { MAP_W, MAP_H, TOTAL_HEXES, TERRAIN_INFO, GEO_FLAG, MAP_MODE } from '../
 import { hexToLatLon, hexWidthKm, latLonToHex, hexToWorld } from '../core/hexMath.js';
 
 const THEATERS = [
-  { label: 'Global',        lat: 20,   lon: 15,    zoom: 2.5 },
-  { label: 'Europe',        lat: 48,   lon: 14,    zoom: 12.5 },
-  { label: 'N. America',    lat: 41,   lon: -88,   zoom: 8.5 },
-  { label: 'E. Asia',       lat: 34,   lon: 118,   zoom: 9.5 },
-  { label: 'Middle East',   lat: 29,   lon: 43,    zoom: 12.0 },
-  { label: 'S. Asia',       lat: 23,   lon: 79,    zoom: 10.0 },
-  { label: 'Africa',        lat: 5,    lon: 22,    zoom: 6.5 },
-  { label: 'S. America',    lat: -18,  lon: -60,   zoom: 6.5 },
+  { label: 'Global',        lat: 20,   lon: 15,    zoom: 1.9 },
+  { label: 'Europe',        lat: 48,   lon: 14,    zoom: 9.5 },
+  { label: 'N. America',    lat: 41,   lon: -88,   zoom: 6.5 },
+  { label: 'E. Asia',       lat: 34,   lon: 118,   zoom: 7.2 },
+  { label: 'Middle East',   lat: 31,   lon: 38,    zoom: 9.5 },
+  { label: 'S. Asia',       lat: 23,   lon: 79,    zoom: 7.5 },
+  { label: 'Africa',        lat: 5,    lon: 22,    zoom: 4.8 },
+  { label: 'S. America',    lat: -18,  lon: -60,   zoom: 4.8 },
 ];
 
 function formatPop(n) {

@@ -10,8 +10,8 @@
 
 | Pillar | Decision |
 | --- | --- |
-| **Map & Setting** | Real-world Earth on a 600×300 Mercator-style (Miller Cylindrical) hexagonal grid (180,000 tiles, ~60k land hexes), cylindrical East–West wraparound, clipped ~56.2°S to ~75°N. Modern / Near-Future (2025+) borders, demographics, and multipolar geopolitics. |
-| **Administrative Hierarchy** | 3-tier HOI4-style hierarchy: ~150–170 playable real sovereign nations (microstates <1 hex merged), ~800–1,000 fixed regional **Districts**, and ~60k land **Hexes**. Wars capture individual hexes for organic frontlines and encirclements; Districts hold fixed economic/population stats and serve as peace-treaty transfer units. |
+| **Map & Setting** | Real-world Earth on an 800×400 Mercator-style (Miller Cylindrical) hexagonal grid (320,000 tiles, ~105k land hexes), cylindrical East–West wraparound, clipped ~56.2°S to ~75°N. Modern / Near-Future (2025+) borders, demographics, and multipolar geopolitics. |
+| **Administrative Hierarchy** | 3-tier HOI4-style hierarchy: ~150–170 playable real sovereign nations (microstates <1 hex merged), ~900–1,100 fixed regional **Districts**, and ~105k land **Hexes**. Wars capture individual hexes (with adjacent-hex Zone of Control / frontline support) for organic frontlines and encirclements; Districts hold fixed economic/population stats and serve as peace-treaty transfer units. |
 | **Time Model** | Real-time with pause and speeds 1×–5× (hourly combat/movement ticks; daily production/supply/research; weekly diplomacy/AI/unrest; monthly demographics/fiscal settlement). |
 | **Runtime & One-Click Delivery** | Pure Browser Runtime (HTML/CSS/JS + WebGL2 + Web Worker), authored as modular ES files in `src/` and compiled by a zero-dependency Node build script into a single 100% offline, double-clickable `NewDawn.html`. |
 | **Earth GIS Data** | Offline build pipeline (`data_pipeline/`) pulls public-domain GIS datasets (Natural Earth borders/admin-1/elevation/rivers + GeoNames/WorldPop population) once, rasterizes them onto the 400×200 hex grid, and embeds compact gzipped binary assets into `NewDawn.html`. |
@@ -159,18 +159,19 @@ New-Dawn/
 ## 4. Chunk 1 — Map Architecture, GIS Pipeline & Rendering
 
 ### 4.1 Hex Grid Specification & Coordinate Math
-- **Dimensions**: `MAP_W = 600`, `MAP_H = 300` (`TOTAL_HEXES = 180,000`, ~60,000 land hexes).
+- **Dimensions**: `MAP_W = 800`, `MAP_H = 400` (`TOTAL_HEXES = 320,000`, ~105,000 land hexes).
 - **Orientation**: **Pointy-top, odd-r horizontal offset** `(col, row)`.
   - Odd rows shift right by `+0.5 * hexWidth`.
-  - Flat index: `idx = row * 600 + col`.
-  - Horizontal wraparound (East–West cylindrical): `wrapCol(c) = ((c % 600) + 600) % 600`.
-  - Vertical bounds: Clamped (no North–South wrap). Row `0` maps to `+75.0° N` (Arctic fringe), Row `299` maps to `-56.2° S` (Cape Horn / Southern Ocean).
+  - Flat index: `idx = row * 800 + col`.
+  - Horizontal wraparound (East–West cylindrical): `wrapCol(c) = ((c % 800) + 800) % 800`.
+  - Vertical bounds: Clamped (no North–South wrap). Row `0` maps to `+75.0° N` (Arctic fringe), Row `399` maps to `-56.2° S` (Cape Horn / Southern Ocean).
 - **Miller Cylindrical Projection** (Mercator-style without polar inflation; ~1:1 equilateral hexes):
-  - Longitude: $\lambda(\text{col}, \text{row}) = -180^\circ + \frac{\text{col} + 0.5 \cdot (\text{row} \bmod 2) + 0.5}{600} \cdot 360^\circ$.
+  - Longitude: $\lambda(\text{col}, \text{row}) = -180^\circ + \frac{\text{col} + 0.5 \cdot (\text{row} \bmod 2) + 0.5}{800} \cdot 360^\circ$.
   - Miller $y$: $y(\phi) = \frac{5}{4}\ln\left(\tan\left(\frac{\pi}{4} + \frac{2}{5}\phi\right)\right)$, linearly interpolated between $y(+75.0^\circ)$ and $y(-56.2^\circ)$.
-  - Scale reference: ~67 km/hex at the Equator, ~58 km/hex at 30°N (Middle East), ~47 km/hex at 45°N (Europe/US/China), ~33 km/hex at 60°N — crisp operational fidelity for Europe, Mediterranean islands, Great Lakes, and the Levant.
-- **Precomputed Topology**:
-  - `hexNeighbors = Int32Array(180000 * 6)` storing the 6 clockwise neighbor indices `[E, SE, SW, W, NW, NE]` (`-1` off top/bottom edge, wrapped East–West). Every pathfinder, supply flood-fill, and frontline scanner uses this flat array with zero trigonometry.
+  - Scale reference: ~50 km/hex at the Equator, ~43 km/hex at 30°N (Middle East), ~35 km/hex at 45°N (Europe/US/China), ~25 km/hex at 60°N — high operational fidelity for Suez, Turkish Straits, Crimea, Mediterranean islands, Great Lakes, and the Levant.
+- **Precomputed Topology & Real DEM**:
+  - `hexNeighbors = Int32Array(320000 * 6)` storing the 6 clockwise neighbor indices `[E, SE, SW, W, NW, NE]` (`-1` off top/bottom edge, wrapped East–West).
+  - Elevation & ruggedness sampled directly from real `2048×1024` global NASA/GEBCO topography (`earth_topology.png`) paired with procedural ridged mountain shading in WebGL2.
   - Connected Dual-Graph Rivers: Major rivers are traced continuously along shared hex-corner-to-hex-corner edges (`geoFlags` bits 0–5), guaranteeing unbroken river chains for both crisp rendering and exact combat river-crossing checks.
 
 ### 4.2 Struct-of-Arrays (SoA) Hex Data Layout

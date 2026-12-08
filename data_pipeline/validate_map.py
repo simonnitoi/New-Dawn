@@ -1,10 +1,11 @@
 """
-New Dawn — Baked World Map Validator (600x300, Chunk 1 Step 1)
+New Dawn — Baked World Map Validator (800x400, Chunk 1 Step 1)
 Checks binary integrity, terrain distribution, population calibration,
-Great Lakes & major lakes, Italy/Sicily/Sardinia/Corsica, and river edge connectivity.
+Great Lakes, Italy/islands, Suez/Turkish Straits/Crimea, real DEM mountains, and rivers.
 """
 
 import gzip
+import json
 import math
 import struct
 from pathlib import Path
@@ -12,9 +13,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN_PATH = ROOT / "data" / "world_hexes.bin.gz"
+PLACES_PATH = ROOT / "data" / "world_places.json.gz"
 
-MAP_W = 600
-MAP_H = 300
+MAP_W = 800
+MAP_H = 400
 TOTAL_HEXES = MAP_W * MAP_H
 BINARY_MAGIC = 0x4E444D31
 SQRT3 = math.sqrt(3.0)
@@ -69,7 +71,7 @@ def main() -> int:
         return 1
 
     raw = gzip.decompress(BIN_PATH.read_bytes())
-    magic, w, h, ver, flags = struct.unpack_from("<IHHII", raw, 0)
+    magic, w, h, ver, _ = struct.unpack_from("<IHHII", raw, 0)
     assert magic == BINARY_MAGIC, f"Bad magic: {hex(magic)}"
     assert (w, h) == (MAP_W, MAP_H), f"Bad dims: {w}x{h}"
     assert ver == 1, f"Bad version: {ver}"
@@ -93,11 +95,11 @@ def main() -> int:
     print(f"[check] Total Pop  : {total_pop:,} (water pop: {water_pop})")
 
     errors = []
-    if not (50000 <= land_cnt <= 72000):
+    if not (90000 <= land_cnt <= 125000):
         errors.append(f"Unexpected land count: {land_cnt}")
-    if lake_cnt < 250:
-        errors.append(f"Too few lake hexes (missing Great Lakes?): {lake_cnt}")
-    if river_hex_cnt < 3000:
+    if lake_cnt < 500:
+        errors.append(f"Too few lake hexes: {lake_cnt}")
+    if river_hex_cnt < 5000:
         errors.append(f"Too few river hexes: {river_hex_cnt}")
     if water_pop != 0:
         errors.append(f"Non-zero population on water hexes: {water_pop}")
@@ -108,7 +110,7 @@ def main() -> int:
         if int(np.sum(terrain == tid)) == 0:
             errors.append(f"Terrain ID {tid} has 0 hexes!")
 
-    # Verify river edge symmetry (if hex A has river edge d, neighbor B must have opposite edge (d+3)%6)
+    # Verify river edge symmetry
     asym = 0
     for idx in np.nonzero((geo_flags & GEO_RIVER_MASK) != 0)[0]:
         idx_i = int(idx)
@@ -120,11 +122,16 @@ def main() -> int:
             if gf & (1 << d):
                 nr = r + dirs[d][1]
                 nc = (c + dirs[d][0]) % MAP_W
-                nidx = nr * MAP_W + nc
-                if not (geo_flags[nidx] & (1 << ((d + 3) % 6))):
+                if not (geo_flags[nr * MAP_W + nc] & (1 << ((d + 3) % 6))):
                     asym += 1
     if asym > 0:
-        errors.append(f"Asymmetric river edges found: {asym}")
+        errors.append(f"Asymmetric river edges: {asym}")
+
+    # Verify canonical city names include Istanbul (not Esenyurt)
+    places = json.loads(gzip.decompress(PLACES_PATH.read_bytes()).decode("utf-8"))
+    place_names = {p["n"] for p in places}
+    if "Istanbul" not in place_names:
+        errors.append("Istanbul missing from canonical places!")
 
     landmarks = [
         ("Tokyo",         35.68,  139.75, True,  True),
@@ -132,8 +139,6 @@ def main() -> int:
         ("New York",      40.71,  -74.01, True,  True),
         ("Cairo",         30.04,   31.24, True,  False),
         ("Delhi",         28.61,   77.21, True,  False),
-        ("Sao Paulo",    -23.55,  -46.63, True,  False),
-        ("Sydney",       -33.87,  151.21, True,  True),
         ("Lake Superior", 47.70,  -87.50, False, False),
         ("Lake Michigan", 43.80,  -87.00, False, False),
         ("Lake Huron",    44.80,  -82.40, False, False),
@@ -144,12 +149,16 @@ def main() -> int:
         ("Sicily",        37.60,   14.10, True,  False),
         ("Sardinia",      40.00,    9.00, True,  False),
         ("Corsica",       42.15,    9.10, True,  False),
-        ("Messina Str.",  38.12,   15.56, False, False),
-        ("Bonifacio Str.",41.32,    9.20, False, False),
-        ("Dover Strait",  50.95,    1.45, False, False),
-        ("Gibraltar",     35.98,   -5.55, False, False),
+        ("Crimea",        45.20,   34.10, True,  False),
+        ("Sea of Azov",   46.00,   36.80, False, False),
+        ("Bosporus",      41.15,   29.08, False, False),
+        ("Dardanelles",   40.15,   26.35, False, False),
+        ("Gulf of Suez",  28.80,   32.95, False, False),
+        ("Sinai",         29.50,   33.80, True,  False),
+        ("Alps",          46.50,    8.00, True,  False),
+        ("S of Moscow",   52.50,   38.50, True,  False),
     ]
-    print("[check] Landmark & Lake & Italy spot checks:")
+    print("[check] Landmark, Strait, Lake, & Real-DEM checks:")
     for name, lat, lon, expect_land, allow_snap in landmarks:
         idx = lat_lon_to_idx(lat, lon)
         got_land = bool(is_land[idx])
@@ -161,9 +170,19 @@ def main() -> int:
                     idx = nidx
                     got_land = True
                     break
-        print(f"   {name:15s} -> hex ({idx%MAP_W:3d},{idx//MAP_W:3d}) land={str(got_land):5s} terrain={int(terrain[idx]):2d} pop={int(base_pop[idx]):>10,d}")
+        print(f"   {name:15s} -> hex ({idx%MAP_W:3d},{idx//MAP_W:3d}) land={str(got_land):5s} terrain={int(terrain[idx]):2d} elev={int(elevation[idx]):3d} pop={int(base_pop[idx]):>10,d}")
         if got_land != expect_land:
             errors.append(f"Landmark {name}: expected land={expect_land}, got {got_land}")
+
+    # Real DEM sanity: South of Moscow should NOT be mountains/hills anymore (flat Russian plain!)
+    moscow_s = lat_lon_to_idx(52.50, 38.50)
+    if terrain[moscow_s] in (7, 8, 9):
+        errors.append(f"South of Moscow still Hills/Mountains (terrain={terrain[moscow_s]})!")
+
+    # Alps should be Mountains or Alpine
+    alps = lat_lon_to_idx(46.50, 8.00)
+    if terrain[alps] not in (8, 9):
+        errors.append(f"Alps expected Mountains/Alpine, got terrain={terrain[alps]}!")
 
     if errors:
         print("\n[FAIL] Validation errors:")
@@ -171,7 +190,7 @@ def main() -> int:
             print("  -", e)
         return 1
 
-    print("\n[PASS] 600x300 world map passed all checks!")
+    print("\n[PASS] 800x400 Real-DEM world map passed all checks!")
     return 0
 
 

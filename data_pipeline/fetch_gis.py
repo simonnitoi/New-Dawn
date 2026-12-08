@@ -33,6 +33,10 @@ NE_FILES = [
 
 EXTRA_FILES = [
     ("cities15000.zip", ["https://download.geonames.org/export/dump/cities15000.zip"]),
+    ("earth_topology.png", [
+        "https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-topology.png",
+        "https://unpkg.com/three-globe/example/img/earth-topology.png",
+    ]),
 ]
 
 

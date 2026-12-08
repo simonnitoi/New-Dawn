@@ -92,7 +92,7 @@ for (let i = 0; i < TOTAL_HEXES; i++) {
   if (map.terrain[i] >= TERRAIN.PLAINS) land++;
   popSum += BigInt(map.basePop[i]);
 }
-assert.ok(land > 50000 && land < 72000, `Unexpected land hex count ${land}`);
+assert.ok(land > 90000 && land < 125000, `Unexpected land hex count ${land}`);
 assert.ok(popSum > 7_500_000_000n && popSum < 8_600_000_000n, `Unexpected global pop ${popSum}`);
 
 // 8. PRNG determinism

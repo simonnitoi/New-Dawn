@@ -3,8 +3,8 @@
  * Single source of truth for map dimensions, projection bounds, terrains, and bitflags.
  */
 
-export const MAP_W = 600;
-export const MAP_H = 300;
+export const MAP_W = 800;
+export const MAP_H = 400;
 export const TOTAL_HEXES = MAP_W * MAP_H;
 
 // Pointy-top hex geometry where horizontal center-to-center spacing = 1.0

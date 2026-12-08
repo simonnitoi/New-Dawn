@@ -1,16 +1,10 @@
 """
-New Dawn — Chunk 1 Step 1 Offline Earth GIS Baker (600x300)
-Rasterizes public-domain Natural Earth 50m vectors & GeoNames cities15000 onto the
-600x300 pointy-top odd-r Miller Cylindrical hex grid and emits:
+New Dawn — Chunk 1 Step 1 Offline Earth GIS Baker (800x400 + Real Global DEM)
+Rasterizes public-domain Natural Earth 50m vectors, 2048x1024 NASA/GEBCO DEM
+(earth_topology.png), and GeoNames cities15000 onto the 800x400 pointy-top odd-r
+Miller Cylindrical hex grid and emits:
   - data/world_hexes.bin.gz   (NDM1 SoA binary: terrain, elevation, geoFlags, basePop, ...)
-  - data/world_places.json.gz (Top world cities for map labels & inspection)
-
-Features:
-  - Exact 600x300 grid (180,000 hexes, ~60,000 land hexes)
-  - All major world lakes (Great Lakes, Victoria, Baikal, Caspian, Tanganyika, Ladoga, etc.)
-  - 100% connected dual-graph hex-edge river network traced vertex-to-vertex
-  - Crisp Mediterranean & global coastlines (Italy boot, Sicily, Sardinia, Corsica, straits)
-  - Calibrated 2025 global population (~8.05B) across 14 tactical terrains
+  - data/world_places.json.gz (Canonical world cities from Natural Earth populated places)
 """
 
 import gzip
@@ -19,7 +13,8 @@ import json
 import math
 import struct
 import time
-from collections import defaultdict
+import zlib
+from collections import defaultdict, deque
 from pathlib import Path
 
 import numpy as np
@@ -28,8 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = Path(__file__).resolve().parent / "raw"
 DATA_DIR = ROOT / "data"
 
-MAP_W = 600
-MAP_H = 300
+MAP_W = 800
+MAP_H = 400
 TOTAL_HEXES = MAP_W * MAP_H
 BINARY_MAGIC = 0x4E444D31  # "NDM1"
 
@@ -67,7 +62,6 @@ GEO_LAKE = 1 << 11
 EVEN_DIRS = [(1, 0), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1)]
 ODD_DIRS = [(1, 0), (1, 1), (0, 1), (-1, 0), (0, -1), (1, -1)]
 
-# Pointy-top hex corners [0..5] clockwise; edge d connects corner d and corner (d+1)%6
 CORNER_OFFS = [
     (0.5, -0.5 * HEX_R),
     (0.5,  0.5 * HEX_R),
@@ -93,7 +87,6 @@ Y_SPAN = Y_NORTH - Y_SOUTH
 
 
 def lat_lon_to_world(lat: float, lon: float):
-    """Continuous world Cartesian (wx, wy) matching src/core/hexMath.js."""
     norm_lon = ((lon + 180.0) % 360.0) / 360.0
     my = float(miller_y(max(LAT_SOUTH, min(LAT_NORTH, lat))))
     y_frac = (Y_NORTH - my) / Y_SPAN
@@ -101,7 +94,6 @@ def lat_lon_to_world(lat: float, lon: float):
 
 
 def world_to_hex(wx: float, wy: float):
-    """Exact analytical world (wx, wy) -> (col, row, idx) matching hexMath.js."""
     px = wx - 0.5
     py = wy - HEX_R
     qf = px - py / SQRT3
@@ -156,6 +148,94 @@ def build_neighbors():
                 cs = (np.arange(MAP_W, dtype=np.int32) + dc) % MAP_W
                 nbrs[base:base + MAP_W, d] = nr * MAP_W + cs
     return nbrs
+
+
+def decode_grayscale_png(path: Path) -> np.ndarray:
+    """Zero-dependency PNG decoder (handles 8-bit grayscale/RGB/RGBA equirectangular DEM)."""
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Not a PNG: {path}"
+    pos = 8
+    idat = bytearray()
+    w = h = bitd = ctype_p = 0
+    while pos < len(data):
+        ln, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if ctype == b"IHDR":
+            w, h, bitd, ctype_p, _, _, _ = struct.unpack(">IIBBBBB", chunk)
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+    raw = zlib.decompress(bytes(idat))
+    bpp = {0: 1, 2: 3, 4: 2, 6: 4}[ctype_p] * (bitd // 8)
+    stride = w * bpp
+    rows = np.zeros((h, stride), dtype=np.uint8)
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        r = np.frombuffer(raw, dtype=np.uint8, count=stride, offset=y * (stride + 1) + 1).astype(np.int32)
+        prev = rows[y - 1].astype(np.int32) if y > 0 else np.zeros(stride, dtype=np.int32)
+        if f == 0:
+            out = r
+        elif f == 1:
+            out = r.copy()
+            for x in range(bpp, stride):
+                out[x] = (out[x] + out[x - bpp]) & 0xFF
+        elif f == 2:
+            out = (r + prev) & 0xFF
+        elif f == 3:
+            out = r.copy()
+            for x in range(stride):
+                a = out[x - bpp] if x >= bpp else 0
+                out[x] = (out[x] + ((a + prev[x]) >> 1)) & 0xFF
+        elif f == 4:
+            out = r.copy()
+            for x in range(stride):
+                a = out[x - bpp] if x >= bpp else 0
+                b = prev[x]
+                c = prev[x - bpp] if x >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                out[x] = (out[x] + pr) & 0xFF
+        else:
+            raise ValueError(f"Unsupported PNG filter {f}")
+        rows[y] = out.astype(np.uint8)
+    return rows[:, ::bpp]
+
+
+def sample_global_dem(lons: np.ndarray, lats: np.ndarray, dem_path: Path):
+    """
+    Samples real 2048x1024 global elevation DEM (earth_topology.png) returning:
+      - dem_mean_m: mean altitude in meters over hex footprint
+      - dem_max_m:  peak altitude in meters over hex footprint (preserves sharp ridges!)
+      - dem_relief: local max - min relief in meters (distinguishes jagged mountains from flat plateaus!)
+    """
+    img = decode_grayscale_png(dem_path).astype(np.float64) * 25.0  # 0..248 -> 0..6200 m
+    dh, dw = img.shape
+
+    fx = ((lons + 180.0) / 360.0) * dw
+    fy = ((90.0 - lats) / 180.0) * dh
+    ix0 = np.floor(fx).astype(np.int32) % dw
+    iy0 = np.clip(np.floor(fy).astype(np.int32), 0, dh - 1)
+
+    # Sample 3x3 DEM neighborhood (~50 km footprint) to extract mean, peak, and ruggedness
+    samples = []
+    for dy in (-1, 0, 1):
+        ny = np.clip(iy0 + dy, 0, dh - 1)
+        for dx in (-1, 0, 1):
+            nx = (ix0 + dx) % dw
+            samples.append(img[ny, nx])
+    stack = np.stack(samples, axis=0)
+    dem_mean = np.mean(stack, axis=0)
+    dem_max = np.max(stack, axis=0)
+    dem_min = np.min(stack, axis=0)
+    # Also compute wider 5x5 relief (~90 km) so steep slopes near range margins stand out cleanly
+    wide = [
+        img[np.clip(iy0 + dy, 0, dh - 1), (ix0 + dx) % dw]
+        for dy, dx in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)]
+    ]
+    wide_stack = np.stack(wide, axis=0)
+    dem_relief = np.maximum(dem_max - dem_min, (np.max(wide_stack, axis=0) - np.min(wide_stack, axis=0)) * 0.72)
+    return dem_mean, dem_max, dem_relief
 
 
 def points_in_ring(px: np.ndarray, py: np.ndarray, ring: list) -> np.ndarray:
@@ -240,6 +320,31 @@ def rasterize_geojson_mask(lons: np.ndarray, lats: np.ndarray, features: list) -
     return mask
 
 
+def filter_small_components(mask: np.ndarray, nbrs: np.ndarray, min_size: int) -> np.ndarray:
+    """Keep only connected hex components with at least min_size hexes (removes 1-hex pond scatter)."""
+    out = np.zeros_like(mask)
+    visited = np.zeros_like(mask)
+    seeds = np.nonzero(mask)[0]
+    for s in seeds:
+        si = int(s)
+        if visited[si]:
+            continue
+        comp = [si]
+        visited[si] = True
+        q = deque([si])
+        while q:
+            cur = q.popleft()
+            for d in range(6):
+                nb = int(nbrs[cur, d])
+                if nb >= 0 and mask[nb] and not visited[nb]:
+                    visited[nb] = True
+                    comp.append(nb)
+                    q.append(nb)
+        if len(comp) >= min_size:
+            out[comp] = True
+    return out
+
+
 def smooth_hex_field(field: np.ndarray, nbrs: np.ndarray, mask: np.ndarray, iterations: int = 2, alpha: float = 0.45):
     out = field.copy()
     valid = np.nonzero(mask)[0]
@@ -258,7 +363,7 @@ def smooth_hex_field(field: np.ndarray, nbrs: np.ndarray, mask: np.ndarray, iter
     return out
 
 
-def bfs_distance_from_mask(seed_mask: np.ndarray, nbrs: np.ndarray, max_dist: int = 28) -> np.ndarray:
+def bfs_distance_from_mask(seed_mask: np.ndarray, nbrs: np.ndarray, max_dist: int = 32) -> np.ndarray:
     dist = np.full(TOTAL_HEXES, max_dist, dtype=np.int16)
     frontier = np.nonzero(seed_mask)[0]
     dist[frontier] = 0
@@ -284,7 +389,6 @@ def load_geojson(name: str) -> list:
 
 
 def get_scalerank(props: dict) -> int:
-    """Safe scalerank extraction (0 is valid and means highest-priority feature!)."""
     val = props.get("scalerank")
     if val is None:
         val = props.get("SCALERANK")
@@ -293,8 +397,8 @@ def get_scalerank(props: dict) -> int:
 
 def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.ndarray, river_feats: list) -> int:
     """
-    Traces Natural Earth river polylines onto the dual hex-corner graph so every river
-    is a 100% continuous chain of shared land-hex edges with clean confluences and mouths.
+    Traces Natural Earth rivers & narrow lake centerlines continuously onto the dual
+    hex-corner graph so every major river is an unbroken chain of shared land-hex edges.
     """
     half_r = 0.5 * HEX_R
     wrap_ix = MAP_W * 2
@@ -304,10 +408,9 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
         iy = round(vy / half_r)
         return (ix, iy)
 
-    # Build dual vertex coordinates and land-to-land dual edges
-    v_coords = {}          # v_key -> (wx, wy)
-    dual_adj = defaultdict(list)  # v_key -> [(nbr_key, hexA, dA, hexB, dB)]
-    hex_corners = {}       # hex_idx -> [v_key0..5]
+    v_coords = {}
+    dual_adj = defaultdict(list)
+    hex_corners = {}
 
     land_indices = np.nonzero(is_land)[0]
     for idx in land_indices:
@@ -326,7 +429,6 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
             keys.append(vk)
         hex_corners[idx_i] = keys
 
-        # Add each land-to-land edge once (canonical hexA < hexB)
         for d in range(6):
             nb = int(nbrs[idx_i, d])
             if nb >= 0 and is_land[nb] and idx_i < nb:
@@ -355,7 +457,6 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
             return None
         cand_hexes = [hidx]
         if not is_land[hidx]:
-            # Check immediate neighbors if point sits right on a coastal river mouth
             for d in range(6):
                 nb = int(nbrs[hidx, d])
                 if nb >= 0 and is_land[nb]:
@@ -374,16 +475,14 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
                 if d2 < best_d2:
                     best_d2 = d2
                     best_v = vk
-        return best_v if best_d2 <= 1.25 else None
+        return best_v if best_d2 <= 1.35 else None
 
-    def shortest_dual_path(v_start, v_goal, max_expansions: int = 160):
+    def shortest_dual_path(v_start, v_goal, max_expansions: int = 200):
         if v_start == v_goal:
             return []
-        # Fast direct neighbor check
         for edge in dual_adj[v_start]:
             if edge[0] == v_goal:
                 return [edge]
-        # Local A* on dual corner graph
         open_heap = [(v_dist(v_start, v_goal), 0.0, v_start)]
         came_from = {}
         g_score = {v_start: 0.0}
@@ -431,7 +530,6 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
         for line in lines:
             if len(line) < 2:
                 continue
-            # Densify polyline so vertices are spaced <= 0.45 hex units
             world_pts = []
             for pt in line:
                 lon, lat = pt[0], pt[1]
@@ -450,7 +548,6 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
                             world_pts.append(((px + dx * t) % WORLD_W, py + dy * t))
                 world_pts.append((wx, wy))
 
-            # Walk dual vertices continuously
             prev_v = None
             for wx, wy in world_pts:
                 cur_v = nearest_dual_vertex(wx, wy)
@@ -458,8 +555,7 @@ def build_connected_rivers(is_land: np.ndarray, nbrs: np.ndarray, geo_flags: np.
                     prev_v = None
                     continue
                 if prev_v is not None and cur_v != prev_v:
-                    # Only bridge reasonably close vertices (< 10 hexes apart)
-                    if v_dist(prev_v, cur_v) < 10.0:
+                    if v_dist(prev_v, cur_v) < 12.0:
                         path = shortest_dual_path(prev_v, cur_v)
                         if path:
                             for (_, hA, dA, hB, dB) in path:
@@ -479,7 +575,7 @@ def main():
     lons, lats = build_hex_coords()
     nbrs = build_neighbors()
 
-    # 7-point hex-footprint supersampling for crisp peninsulas & islands
+    # 7-point hex-footprint supersampling for crisp coastlines & islands
     dlon = (360.0 / MAP_W) * 0.34
     dlat = (LAT_NORTH - LAT_SOUTH) / MAP_H * 0.30
     sample_offsets = [
@@ -489,7 +585,7 @@ def main():
         (dlon * 0.5, -dlat), (-dlon * 0.5, -dlat),
     ]
 
-    print("[2/7] Rasterizing Natural Earth 50m Land, Lakes (incl. scalerank=0!), & Glaciers...")
+    print("[2/7] Rasterizing Natural Earth 50m Land, Clean Major Lakes & Glaciers...")
     land_feats = load_geojson("ne_50m_land.geojson")
     land_votes = np.zeros(TOTAL_HEXES, dtype=np.uint8)
     for ox, oy in sample_offsets:
@@ -499,110 +595,111 @@ def main():
     center_land = rasterize_geojson_mask(lons, lats, land_feats)
     is_land = center_land | (land_votes >= 3)
 
-    # Give Mediterranean & key island/boot coastlines a crisp silhouette (votes >= 2 for Sardinia/Corsica/Sicily/Calabria)
+    # Crisp Mediterranean boot & island retention
     med_boot_box = (lats >= 36.4) & (lats <= 43.2) & (lons >= 7.8) & (lons <= 18.8)
     is_land |= (med_boot_box & (land_votes >= 2))
 
-    # Carve ALL major world lakes (scalerank <= 5; properly handling scalerank == 0!)
+    # Carve major world lakes (filtering out 1-2 hex pond scatter while keeping all major lakes sharp!)
     lake_feats = load_geojson("ne_50m_lakes.geojson")
-    major_lakes = [f for f in lake_feats if get_scalerank(f.get("properties") or {}) <= 5]
-    is_lake = rasterize_geojson_mask(lons, lats, major_lakes)
-    # Also tag Caspian Sea (enclosed water basin) as lake
+    raw_lakes = [f for f in lake_feats if get_scalerank(f.get("properties") or {}) <= 5]
+    cand_lakes = rasterize_geojson_mask(lons, lats, raw_lakes)
+    is_lake = filter_small_components(cand_lakes, nbrs, min_size=3)
     caspian_mask = (~is_land) & (lats >= 36.2) & (lats <= 47.4) & (lons >= 46.5) & (lons <= 54.5)
     is_lake |= caspian_mask
     is_land &= ~is_lake
 
-    # Enforce key strategic maritime straits cleanly at 600x300
+    # Enforce key strategic maritime chokepoints & open narrow gulfs cleanly at 800x400
     strait_points = [
+        # Mediterranean & Black Sea straits
         (35.98, -5.55),   # Strait of Gibraltar
+        (41.15, 29.08),   # Bosporus (N)
+        (41.00, 29.02),   # Bosporus (S)
+        (40.68, 28.00),   # Sea of Marmara
+        (40.15, 26.35),   # Dardanelles (N)
+        (39.95, 26.15),   # Dardanelles (S)
+        (45.28, 36.60),   # Kerch Strait (Crimea -> Sea of Azov)
+        (38.12, 15.56),   # Strait of Messina
+        (41.32, 9.20),    # Strait of Bonifacio
+        # Suez / Gulf of Suez (keep open Gulf up to Suez without pinching off a pond)
+        (27.85, 33.75),   # Mouth of Gulf of Suez
+        (28.30, 33.25),   # Lower Gulf of Suez
+        (28.80, 32.95),   # Mid Gulf of Suez
+        (29.35, 32.68),   # Upper Gulf of Suez
+        (29.95, 32.55),   # Suez Canal (land/canal marker)
+        # Global chokepoints
         (50.95, 1.45),    # Strait of Dover
         (50.55, 0.30),    # English Channel
-        (41.15, 29.08),   # Bosporus
-        (40.15, 26.35),   # Dardanelles
+        (55.70, 12.70),   # Oresund / Danish Straits
+        (26.55, 56.35),   # Strait of Hormuz
+        (12.60, 43.35),   # Bab el-Mandeb
+        (9.10, -79.70),   # Panama Canal (land/canal marker)
         (24.30, 119.50),  # Taiwan Strait
         (23.50, 119.20),  # Taiwan Strait S
         (34.50, 129.30),  # Korea Strait
         (41.45, 140.65),  # Tsugaru Strait
         (1.28, 103.55),   # Strait of Malacca / Singapore
         (2.50, 101.20),   # Strait of Malacca N
-        (26.55, 56.35),   # Strait of Hormuz
-        (12.60, 43.35),   # Bab el-Mandeb
-        (29.95, 32.55),   # Suez Canal (land/canal marker)
-        (9.10, -79.70),   # Panama Canal (land/canal marker)
-        (38.12, 15.56),   # Strait of Messina (clean separation between Calabria toe & Sicily)
-        (41.32, 9.20),    # Strait of Bonifacio (clean separation between Corsica & Sardinia)
-        (55.70, 12.70),   # Oresund / Danish Straits
         (65.70, -168.90), # Bering Strait
         (-41.25, 174.40), # Cook Strait (NZ)
-        (-39.80, 146.50), # Bass Strait (Tasmania)
-        (-6.05, 105.85),  # Sunda Strait (Java-Sumatra)
-        (9.60, 79.60),    # Palk Strait (India-Sri Lanka)
+        (-39.80, 146.50), # Bass Strait
+        (-6.05, 105.85),  # Sunda Strait
+        (9.60, 79.60),    # Palk Strait
     ]
+    canal_land = {(29.95, 32.55), (9.10, -79.70)}
     geo_flags = np.zeros(TOTAL_HEXES, dtype=np.uint16)
     geo_flags[is_lake] |= GEO_LAKE
     for slat, slon in strait_points:
         sidx = lat_lon_to_idx(slat, slon)
         if sidx >= 0:
             geo_flags[sidx] |= GEO_STRAIT
-            if (slat, slon) not in ((29.95, 32.55), (9.10, -79.70)):
+            if (slat, slon) not in canal_land:
                 is_land[sidx] = False
 
-    # Glaciated areas
+    # Re-ensure Crimea's Perekop Isthmus connects Crimea cleanly to mainland Ukraine
+    perekop_idx = lat_lon_to_idx(46.15, 33.70)
+    if perekop_idx >= 0:
+        is_land[perekop_idx] = True
+
     glacier_feats = load_geojson("ne_50m_glaciated_areas.geojson")
     is_glacier = rasterize_geojson_mask(lons, lats, glacier_feats) & is_land
 
-    print(f"   -> Land hexes: {int(np.sum(is_land)):,} ({np.sum(is_land)/TOTAL_HEXES*100:.1f}%), Lakes: {int(np.sum(is_lake)):,}")
+    print(f"   -> Land hexes: {int(np.sum(is_land)):,} ({np.sum(is_land)/TOTAL_HEXES*100:.1f}%), Clean Lakes: {int(np.sum(is_lake)):,}")
 
-    land_dist = bfs_distance_from_mask(is_land, nbrs, max_dist=24)
-    sea_dist = bfs_distance_from_mask(~is_land, nbrs, max_dist=24)
+    land_dist = bfs_distance_from_mask(is_land, nbrs, max_dist=30)
+    sea_dist = bfs_distance_from_mask(~is_land, nbrs, max_dist=30)
     is_coastal_land = is_land & (sea_dist == 1)
     geo_flags[is_coastal_land] |= GEO_COASTAL
 
-    print("[3/7] Rasterizing Natural Earth Geography Regions...")
+    print("[3/7] Sampling Real 2048x1024 Global Elevation DEM (earth_topology.png)...")
+    dem_path = RAW_DIR / "earth_topology.png"
+    dem_mean, dem_max, dem_relief = sample_global_dem(lons, lats, dem_path)
+
+    # Also rasterize Desert / Tundra / Marsh / Jungle Basin polygons (NO flat mountain sausages!)
     region_feats = load_geojson("ne_50m_geography_regions_polys.geojson")
     reg_buckets = defaultdict(list)
     for feat in region_feats:
         props = feat.get("properties") or {}
         fc = (props.get("FEATURECLA") or "").strip()
         name = (props.get("NAME") or "").lower()
-        if fc == "Range/mtn":
-            reg_buckets["mtn"].append(feat)
-        elif fc == "Plateau":
-            # Exclude overly blocky Central Siberian Plateau polygon; let real DEM + Boreal shape Siberia
-            if "central siberian" not in name:
-                reg_buckets["plateau"].append(feat)
-        elif fc == "Desert":
+        if fc == "Desert":
             reg_buckets["desert"].append(feat)
-        elif fc in ("Tundra",):
+        elif fc == "Tundra":
             reg_buckets["tundra"].append(feat)
         elif fc in ("Wetlands", "Delta"):
             reg_buckets["marsh"].append(feat)
-        elif fc in ("Plain", "Lowland", "Valley"):
-            reg_buckets["plain"].append(feat)
-        elif fc == "Foothills":
-            reg_buckets["hills"].append(feat)
         elif fc == "Basin":
             if "amazon" in name or "congo" in name:
                 reg_buckets["jungle_basin"].append(feat)
             elif "tarim" in name or "qaidam" in name or "great basin" in name:
                 reg_buckets["desert"].append(feat)
-            else:
-                reg_buckets["plain"].append(feat)
 
-    mask_mtn = rasterize_geojson_mask(lons, lats, reg_buckets["mtn"]) & is_land
-    mask_plateau = rasterize_geojson_mask(lons, lats, reg_buckets["plateau"]) & is_land
     mask_desert = rasterize_geojson_mask(lons, lats, reg_buckets["desert"]) & is_land
     mask_tundra = rasterize_geojson_mask(lons, lats, reg_buckets["tundra"]) & is_land
     mask_marsh = rasterize_geojson_mask(lons, lats, reg_buckets["marsh"]) & is_land
-    mask_hills = rasterize_geojson_mask(lons, lats, reg_buckets["hills"]) & is_land
-    mask_plain = rasterize_geojson_mask(lons, lats, reg_buckets["plain"]) & is_land
     mask_jbasin = rasterize_geojson_mask(lons, lats, reg_buckets["jungle_basin"]) & is_land
 
-    print("[4/7] Parsing GeoNames ~32k cities (Population + Real DEM Elevation) & Peaks...")
+    print("[4/7] Parsing GeoNames ~32k cities (Population) & Natural Earth Canonical Cities...")
     city_pop_hex = np.zeros(TOTAL_HEXES, dtype=np.float64)
-    dem_sum = np.zeros(TOTAL_HEXES, dtype=np.float64)
-    dem_cnt = np.zeros(TOTAL_HEXES, dtype=np.float64)
-    top_cities = []
     geonames_path = RAW_DIR / "cities15000.txt"
     if geonames_path.exists():
         with open(geonames_path, "r", encoding="utf-8") as f:
@@ -614,8 +711,9 @@ def main():
                     clat = float(parts[4])
                     clon = float(parts[5])
                     cpop = int(parts[14]) if parts[14] else 0
-                    cdem = int(parts[16]) if parts[16] else -9999
                 except ValueError:
+                    continue
+                if cpop <= 0:
                     continue
                 idx = lat_lon_to_idx(clat, clon)
                 if idx < 0:
@@ -628,102 +726,38 @@ def main():
                             snapped = int(n)
                             break
                     idx = snapped
-                if idx < 0:
-                    continue
-                if cpop > 0:
+                if idx >= 0:
                     city_pop_hex[idx] += cpop
-                    if cpop >= 450000 or parts[7] == "PPLC":
-                        top_cities.append({
-                            "name": parts[1],
-                            "col": idx % MAP_W,
-                            "row": idx // MAP_W,
-                            "pop": cpop,
-                            "cc": parts[8],
-                            "cap": parts[7] == "PPLC",
-                        })
-                if -200 <= cdem <= 6500:
-                    dem_sum[idx] += max(0, cdem)
-                    dem_cnt[idx] += 1.0
 
-    peak_feats = load_geojson("ne_50m_geography_regions_elevation_points.geojson")
-    for feat in peak_feats:
-        props = feat.get("properties") or {}
-        geom = feat.get("geometry") or {}
-        if geom.get("type") != "Point":
-            continue
-        elev_m_val = props.get("elevation")
-        if elev_m_val is None:
-            continue
-        plon, plat = geom["coordinates"][:2]
-        idx = lat_lon_to_idx(plat, plon)
-        if idx >= 0 and is_land[idx]:
-            dem_sum[idx] += max(0.0, float(elev_m_val)) * 2.0
-            dem_cnt[idx] += 2.0
-
-    elev_m = np.full(TOTAL_HEXES, 180.0, dtype=np.float64)
-    has_dem = (dem_cnt > 0) & is_land
-    elev_m[has_dem] = dem_sum[has_dem] / dem_cnt[has_dem]
-
-    prior = np.full(TOTAL_HEXES, 160.0, dtype=np.float64)
-    prior[is_coastal_land] = 45.0
-    prior[mask_plain] = 120.0
-    prior[mask_hills] = 580.0
-    prior[mask_plateau] = 1150.0
-    prior[mask_mtn] = 2100.0
-    # Smooth organic highlands in Central Siberia (Putorana / Yenisei uplands without blocky edges)
-    sib_dist = np.hypot((lons - 102.0) / 19.0, (lats - 64.5) / 6.5)
-    prior[is_land & (sib_dist < 1.0)] = np.maximum(
-        prior[is_land & (sib_dist < 1.0)],
-        240.0 + (1.0 - sib_dist[is_land & (sib_dist < 1.0)]) * 680.0
-    )
-
-    tibet_himalaya = is_land & (lats >= 26.5) & (lats <= 38.5) & (lons >= 72.0) & (lons <= 103.0) & (mask_plateau | mask_mtn)
-    prior[tibet_himalaya] = np.maximum(prior[tibet_himalaya], 4400.0)
-    high_andes = is_land & (lats >= -38.0) & (lats <= 5.0) & (lons >= -79.0) & (lons <= -65.0) & (mask_mtn | mask_plateau)
-    prior[high_andes] = np.maximum(prior[high_andes], 3400.0)
-    rockies = is_land & (lats >= 32.0) & (lats <= 62.0) & (lons >= -126.0) & (lons <= -104.0) & (mask_mtn | mask_plateau)
-    prior[rockies] = np.maximum(prior[rockies], 1850.0)
-    ethiopia_east_africa = is_land & (lats >= -5.0) & (lats <= 15.0) & (lons >= 34.0) & (lons <= 43.0) & (mask_plateau | mask_mtn)
-    prior[ethiopia_east_africa] = np.maximum(prior[ethiopia_east_africa], 2100.0)
-    iran_anatolia = is_land & (lats >= 28.0) & (lats <= 42.0) & (lons >= 32.0) & (lons <= 68.0) & (mask_plateau | mask_mtn)
-    prior[iran_anatolia] = np.maximum(prior[iran_anatolia], 1650.0)
-    greenland_ice = is_glacier & (lats >= 59.0) & (lons >= -60.0) & (lons <= -15.0)
-    prior[greenland_ice] = 2200.0
-
-    elev_m = np.where(has_dem, np.maximum(elev_m, prior * 0.55), prior)
-    for _ in range(7):
-        sm = smooth_hex_field(elev_m, nbrs, is_land, iterations=1, alpha=0.48)
-        elev_m = np.where(has_dem, elev_m * 0.65 + sm * 0.35, sm)
-    elev_m[mask_mtn] = np.maximum(elev_m[mask_mtn], prior[mask_mtn] * 0.72)
-
-    # Deterministic isotropic organic micro-relief (zero striping)
+    # Real DEM elevation blend: 65% mean + 35% peak preserves sharp mountain crests without flattening
+    elev_m = np.where(is_land, dem_mean * 0.65 + dem_max * 0.35, 0.0)
+    # Minimal 1-pass gentle anti-aliasing + subtle isotropic noise
     rng = np.random.default_rng(20250101)
     raw_noise = rng.normal(0.0, 1.0, size=TOTAL_HEXES)
-    smooth_noise = smooth_hex_field(raw_noise, nbrs, is_land, iterations=5, alpha=0.55)
-    fine_noise = smooth_hex_field(raw_noise, nbrs, is_land, iterations=1, alpha=0.45)
-    elev_m = np.clip(elev_m + smooth_noise * 55.0 + fine_noise * 18.0, 0.0, 6500.0)
+    smooth_noise = smooth_hex_field(raw_noise, nbrs, is_land, iterations=4, alpha=0.55)
+    elev_m = np.clip(elev_m + smooth_noise * 35.0, 0.0, 6500.0)
 
     raw_b = rng.normal(0.0, 1.0, size=TOTAL_HEXES)
-    biome_jitter = smooth_hex_field(raw_b, nbrs, is_land, iterations=8, alpha=0.55) * 5.0
+    biome_jitter = smooth_hex_field(raw_b, nbrs, is_land, iterations=10, alpha=0.55) * 5.2
 
     elevation_u8 = np.zeros(TOTAL_HEXES, dtype=np.uint8)
     sea_noise = smooth_hex_field(rng.normal(0.0, 1.0, size=TOTAL_HEXES), nbrs, ~is_land, iterations=4, alpha=0.5)
-    sea_depth_val = np.clip(98.0 - land_dist.astype(np.float64) * 5.6 + sea_noise * 4.0, 12.0, 98.0)
+    sea_depth_val = np.clip(98.0 - land_dist.astype(np.float64) * 4.4 + sea_noise * 4.0, 12.0, 98.0)
     sea_depth_val[is_lake] = 89.0
     elevation_u8[~is_land] = sea_depth_val[~is_land].astype(np.uint8)
     land_norm = np.sqrt(np.clip(elev_m / 5600.0, 0.0, 1.0))
     elevation_u8[is_land] = np.clip(102.0 + land_norm[is_land] * 153.0, 102.0, 255.0).astype(np.uint8)
 
-    print("[5/7] Tracing 100% Connected Dual-Graph Rivers onto Hex Edges...")
+    print("[5/7] Tracing 100% Connected Dual-Graph Rivers (incl. Lake Centerlines)...")
     river_feats = load_geojson("ne_50m_rivers_lake_centerlines.geojson")
     river_edge_cnt = build_connected_rivers(is_land, nbrs, geo_flags, river_feats)
     print(f"   -> Connected river hex edges marked: {river_edge_cnt:,}")
 
-    print("[6/7] Assigning 14 Real-World Terrains & Calibrating 2025 Population (~8.05B)...")
+    print("[6/7] Assigning 14 Real-World Terrains (Real DEM Ruggedness) & Calibrating 2025 Pop...")
     terrain = np.full(TOTAL_HEXES, TERRAIN_DEEP_OCEAN, dtype=np.uint8)
     shallow_seas = (
         (~is_land) & (
-            (land_dist <= 3) |
+            (land_dist <= 4) |
             is_lake |
             ((geo_flags & GEO_STRAIT) != 0) |
             ((lats >= 51.0) & (lats <= 60.0) & (lons >= -3.0) & (lons <= 9.0)) |
@@ -788,29 +822,44 @@ def main():
     )
     terrain[is_tundra] = TERRAIN_TUNDRA
 
-    # Organic wetlands (elliptical distance + jitter, zero hard rectangular boxes!)
     def organic_ellipse(lat0, lon0, rlat, rlon):
         d = np.hypot((lats - lat0) / rlat, (lons - lon0) / rlon)
         return d + biome_jitter * 0.08 < 1.0
 
     is_wetland = is_land & (
         mask_marsh |
-        organic_ellipse(-18.0, -56.8, 2.6, 2.0) |  # Pantanal
-        organic_ellipse(8.2, 31.0, 2.0, 1.8) |     # Sudd
-        organic_ellipse(52.0, 27.5, 1.3, 3.0) |    # Pripyat Marshes
-        organic_ellipse(59.8, 74.5, 3.4, 7.5) |    # Vasyugan / W Siberian Bog (organic!)
-        organic_ellipse(30.0, -90.8, 1.2, 2.2) |   # Mississippi Delta
-        organic_ellipse(22.4, 89.6, 1.2, 2.0) |    # Sundarbans / Ganges Delta
-        organic_ellipse(-19.5, 22.8, 1.2, 1.4)     # Okavango Delta
+        organic_ellipse(-18.0, -56.8, 2.6, 2.0) |
+        organic_ellipse(8.2, 31.0, 2.0, 1.8) |
+        organic_ellipse(52.0, 27.5, 1.3, 3.0) |
+        organic_ellipse(59.8, 74.5, 3.4, 7.5) |
+        organic_ellipse(30.0, -90.8, 1.2, 2.2) |
+        organic_ellipse(22.4, 89.6, 1.2, 2.0) |
+        organic_ellipse(-19.5, 22.8, 1.2, 1.4)
     )
     terrain[is_wetland] = TERRAIN_MARSH
 
-    terrain[is_land & ((elev_m >= 740.0) | mask_hills | (mask_plateau & (elev_m >= 680.0)))] = TERRAIN_HILLS
-    terrain[is_land & ((elev_m >= 1750.0) | (mask_mtn & (elev_m >= 1150.0)))] = TERRAIN_MOUNTAINS
-    terrain[is_land & ((elev_m >= 4200.0) | is_glacier)] = TERRAIN_ALPINE
+    # REAL DEM Hills, Mountains & Alpine based on actual elevation + local slope/ruggedness!
+    # Eliminates blobby polygon sausages and reveals genuine valleys, fjords, and passes!
+    is_real_hills = is_land & (
+        ((dem_max >= 520.0) & (dem_relief >= 250.0)) |
+        ((dem_mean >= 850.0) & (dem_relief >= 150.0))
+    )
+    is_real_mtns = is_land & (
+        ((dem_max >= 1350.0) & (dem_relief >= 520.0)) |
+        ((dem_max >= 2150.0) & (dem_relief >= 300.0)) |
+        ((dem_mean >= 3000.0) & (dem_relief >= 180.0))
+    )
+    is_real_alpine = is_land & (
+        is_glacier |
+        (dem_max >= 4250.0) |
+        ((dem_mean >= 3900.0) & (dem_relief >= 500.0))
+    )
+    terrain[is_real_hills] = TERRAIN_HILLS
+    terrain[is_real_mtns] = TERRAIN_MOUNTAINS
+    terrain[is_real_alpine] = TERRAIN_ALPINE
     geo_flags[terrain == TERRAIN_ALPINE] |= GEO_IMPASSABLE
 
-    # Fertile Nile Valley corridor through Sahara (including Lake Nasser / Nubia bridge)
+    # Fertile Nile Valley corridor through Sahara
     nile_strip = is_land & (lats >= 20.5) & (lats <= 31.6) & (lons >= 29.8) & (lons <= 33.2) & ((geo_flags & GEO_RIVER_MASK) != 0)
     terrain[nile_strip] = TERRAIN_FARMLAND
 
@@ -849,7 +898,7 @@ def main():
         unassigned_land = is_land & (country_id_grid == 0)
 
     city_halo = city_pop_hex.copy()
-    for _ in range(4):
+    for _ in range(5):
         city_halo = smooth_hex_field(city_halo, nbrs, is_land, iterations=1, alpha=0.55)
 
     hab_table = np.array([
@@ -870,7 +919,7 @@ def main():
             continue
         urban_raw = city_pop_hex[hexes]
         urban_sum = float(np.sum(urban_raw))
-        w = base_hab[hexes] * 8000.0 + city_halo[hexes] * 0.45 + 100.0
+        w = base_hab[hexes] * 6000.0 + city_halo[hexes] * 0.45 + 80.0
         if urban_sum >= target_pop * 0.88:
             comb = urban_raw * 0.85 + w * (urban_sum / max(float(np.sum(w)), 1.0)) * 0.15
             pop_float[hexes] = comb * (target_pop / max(float(np.sum(comb)), 1.0))
@@ -879,26 +928,26 @@ def main():
             pop_float[hexes] = urban_raw + rem * (w / max(float(np.sum(w)), 1.0))
 
     rem_land = is_land & (country_id_grid == 0)
-    pop_float[rem_land] = np.maximum(city_pop_hex[rem_land], 800.0)
+    pop_float[rem_land] = np.maximum(city_pop_hex[rem_land], 600.0)
 
     base_pop = np.clip(np.round(pop_float), 0, 4_000_000_000).astype(np.uint32)
     base_pop[~is_land] = 0
 
-    # Promote fertile agricultural regions to FARMLAND (threshold scaled for 600x300 hex area)
+    # Promote fertile agricultural regions to FARMLAND (scaled for 800x400 hex area)
     ag_candidate = (
         is_land &
         np.isin(terrain, [TERRAIN_PLAINS, TERRAIN_FOREST]) &
-        (base_pop >= 130_000) &
+        (base_pop >= 75_000) &
         (np.abs(lats) <= 58.5)
     )
     terrain[ag_candidate] = TERRAIN_FARMLAND
 
-    # Promote true megacities / dense metropolitan hexes to URBAN
-    urban_mask = is_land & ((base_pop >= 1_500_000) | (city_pop_hex >= 1_200_000)) & (terrain != TERRAIN_ALPINE)
+    # Promote true megacities / dense metro hexes to URBAN
+    urban_mask = is_land & ((base_pop >= 1_000_000) | (city_pop_hex >= 850_000)) & (terrain != TERRAIN_ALPINE)
     terrain[urban_mask] = TERRAIN_URBAN
     geo_flags[urban_mask] |= GEO_MAJOR_CITY
 
-    port_mask = is_coastal_land & ((base_pop >= 300_000) | (city_pop_hex >= 180_000))
+    port_mask = is_coastal_land & ((base_pop >= 200_000) | (city_pop_hex >= 140_000))
     geo_flags[port_mask] |= GEO_PORT
 
     district_id = np.zeros(TOTAL_HEXES, dtype=np.uint16)
@@ -907,7 +956,7 @@ def main():
     resource_type = np.zeros(TOTAL_HEXES, dtype=np.uint8)
     resource_richness = np.zeros(TOTAL_HEXES, dtype=np.uint8)
 
-    print("[7/7] Writing data/world_hexes.bin.gz & data/world_places.json.gz...")
+    print("[7/7] Writing data/world_hexes.bin.gz & canonical data/world_places.json.gz...")
     header = struct.pack("<IHHII", BINARY_MAGIC, MAP_W, MAP_H, 1, 0)
     raw_bin = b"".join([
         header,
@@ -925,18 +974,53 @@ def main():
     with gzip.open(out_bin, "wb", compresslevel=9) as f:
         f.write(raw_bin)
 
-    top_cities.sort(key=lambda c: (1 if c["cap"] else 0, c["pop"]), reverse=True)
+    # Canonical world city labels from Natural Earth populated_places (fixes Esenyurt -> Istanbul!)
+    ne_places = load_geojson("ne_50m_populated_places_simple.geojson")
+    cand_cities = []
+    for feat in ne_places:
+        props = feat.get("properties") or {}
+        geom = feat.get("geometry") or {}
+        if geom.get("type") != "Point":
+            continue
+        clon, clat = geom["coordinates"][:2]
+        idx = lat_lon_to_idx(clat, clon)
+        if idx < 0:
+            continue
+        if not is_land[idx]:
+            snapped = -1
+            for d in range(6):
+                n = nbrs[idx, d]
+                if n >= 0 and is_land[n]:
+                    snapped = int(n)
+                    break
+            idx = snapped
+        if idx < 0:
+            continue
+        name = props.get("nameascii") or props.get("name") or ""
+        if not name:
+            continue
+        pop_max = int(props.get("pop_max") or props.get("pop_min") or 0)
+        is_cap = int(props.get("adm0cap") or 0) == 1
+        cand_cities.append({
+            "name": name,
+            "col": idx % MAP_W,
+            "row": idx // MAP_W,
+            "pop": pop_max,
+            "cap": is_cap,
+        })
+
+    cand_cities.sort(key=lambda c: (1 if c["cap"] else 0, c["pop"]), reverse=True)
     selected_places = []
     occupied = []
-    for c in top_cities:
-        min_d2 = 99999
+    for c in cand_cities:
+        min_d2 = 999999
         for oc in occupied:
             dx = min(abs(c["col"] - oc[0]), MAP_W - abs(c["col"] - oc[0]))
             dy = abs(c["row"] - oc[1])
             d2 = dx * dx + dy * dy
             if d2 < min_d2:
                 min_d2 = d2
-        if min_d2 >= (24 if c["cap"] else 48):
+        if min_d2 >= 2:
             selected_places.append({
                 "n": c["name"],
                 "c": c["col"],
@@ -945,7 +1029,7 @@ def main():
                 "k": 1 if c["cap"] else 0,
             })
             occupied.append((c["col"], c["row"]))
-        if len(selected_places) >= 260:
+        if len(selected_places) >= 1250:
             break
 
     out_places = DATA_DIR / "world_places.json.gz"
@@ -956,7 +1040,7 @@ def main():
     elapsed = time.time() - t0
     print(f"[DONE in {elapsed:.1f}s]")
     print(f"   world_hexes.bin.gz : {out_bin.stat().st_size:,} bytes (raw {len(raw_bin):,} bytes)")
-    print(f"   world_places.json.gz: {out_places.stat().st_size:,} bytes ({len(selected_places)} cities)")
+    print(f"   world_places.json.gz: {out_places.stat().st_size:,} bytes ({len(selected_places)} canonical cities)")
     print(f"   Global 2025 Pop    : {total_pop:,}")
     t_names = [
         "Deep Ocean", "Coastal Sea", "Plains", "Farmland", "Forest",
@@ -965,7 +1049,7 @@ def main():
     ]
     for tid, tname in enumerate(t_names):
         cnt = int(np.sum(terrain == tid))
-        print(f"   Terrain {tid:2d} ({tname:12s}): {cnt:6,d}")
+        print(f"   Terrain {tid:2d} ({tname:12s}): {cnt:7,d}")
 
 
 if __name__ == "__main__":

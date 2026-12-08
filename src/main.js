@@ -15,7 +15,7 @@ async function bootstrap() {
   const overlayEl = document.getElementById('loading-overlay');
 
   try {
-    statusEl.textContent = 'DECOMPRESSING 600×300 EARTH HEX THEATER...';
+    statusEl.textContent = 'DECOMPRESSING 800×400 EARTH HEX THEATER...';
     const embedded = window.__NEW_DAWN_DATA__;
     if (!embedded || !embedded.worldHexesB64) {
       throw new Error('Embedded world_hexes data missing. Rebuild via node tools/build.mjs.');

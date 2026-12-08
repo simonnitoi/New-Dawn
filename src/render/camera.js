@@ -13,9 +13,9 @@ export class MapCamera {
     // Start centered roughly over Europe / Atlantic / Africa (longitude ~15E, latitude ~22N)
     this.x = MAP_W * 0.53;
     this.y = WORLD_H * 0.44;
-    this.zoom = Math.max(viewportW / WORLD_W * 1.05, 1.8);
+    this.zoom = Math.max(viewportW / WORLD_W * 1.05, 1.4);
     this.targetZoom = this.zoom;
-    this.minZoom = 1.4;
+    this.minZoom = 1.0;
     this.maxZoom = 120.0;
 
     this.vx = 0;
@@ -30,7 +30,7 @@ export class MapCamera {
   resize(w, h) {
     this.viewW = Math.max(1, w);
     this.viewH = Math.max(1, h);
-    this.minZoom = Math.max(1.2, (this.viewW / WORLD_W) * 0.72);
+    this.minZoom = Math.max(0.95, (this.viewW / WORLD_W) * 0.72);
     if (this.zoom < this.minZoom) {
       this.zoom = this.minZoom;
       this.targetZoom = this.minZoom;

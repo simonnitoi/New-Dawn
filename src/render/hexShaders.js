@@ -39,8 +39,8 @@ uniform ivec2 uHoverHex;         // (-1, -1) if none
 uniform ivec2 uSelectedHex;      // (-1, -1) if none
 uniform float uTime;
 
-const int   MAP_W     = 600;
-const int   MAP_H     = 300;
+const int   MAP_W     = 800;
+const int   MAP_H     = 400;
 const float SQRT3     = 1.73205080757;
 const float INV_SQRT3 = 0.57735026919;
 const float HEX_R     = 0.57735026919;
@@ -86,6 +86,29 @@ float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
+}
+
+// Smooth 2D value noise in continuous world space (for jagged ridged mountain relief)
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 3-octave ridged multifractal height for crisp craggy mountain spines & peaks
+float ridgedMountain(vec2 p) {
+  float r1 = 1.0 - abs(vnoise(p * 1.15) * 2.0 - 1.0);
+  float r2 = 1.0 - abs(vnoise(p * 2.45 + vec2(17.3, 9.1)) * 2.0 - 1.0);
+  float r3 = 1.0 - abs(vnoise(p * 5.10 + vec2(3.7, 29.4)) * 2.0 - 1.0);
+  r1 *= r1;
+  r2 *= r2;
+  r3 *= r3;
+  return r1 * 0.56 + r2 * 0.30 + r3 * 0.14;
 }
 
 // Muted gritty Command-Bunker terrain palette
@@ -281,13 +304,43 @@ void main() {
     color = elevationRamp(elevU8, isLand);
   }
 
-  // Directional NW-to-SE topographic hillshade
+  // Directional NW-to-SE topographic hillshade + procedural ridged peaks on Mountains/Alpine/Hills
   if (isLand) {
-    vec3 nrm = normalize(vec3(-grad.x * 0.035, -grad.y * 0.035, 1.0));
+    vec2 ridgeGrad = vec2(0.0);
+    float ridgeVal = 0.5;
+    float ruggedAmt = 0.0;
+    if (terrain == 7u) ruggedAmt = 0.35;
+    else if (terrain == 8u) ruggedAmt = 0.85;
+    else if (terrain == 9u) ruggedAmt = 1.00;
+
+    if (ruggedAmt > 0.01 && uMapMode != 1) {
+      vec2 wpWrapped = vec2(mod(worldPos.x, float(MAP_W)), worldPos.y);
+      float eps = 0.16;
+      float rC = ridgedMountain(wpWrapped);
+      float rX = ridgedMountain(wpWrapped + vec2(eps, 0.0));
+      float rY = ridgedMountain(wpWrapped + vec2(0.0, eps));
+      ridgeVal = rC;
+      ridgeGrad = vec2(rX - rC, rY - rC) / eps;
+    }
+
+    vec3 nrm = normalize(vec3(
+      -grad.x * 0.042 - ridgeGrad.x * 0.52 * ruggedAmt,
+      -grad.y * 0.042 - ridgeGrad.y * 0.52 * ruggedAmt,
+      1.0
+    ));
     vec3 lightDir = normalize(vec3(-0.62, -0.58, 0.53));
     float shade = dot(nrm, lightDir);
-    float reliefAmt = uReliefStrength * (uMapMode == 1 ? 0.35 : 0.85);
-    color *= mix(1.0, clamp(0.68 + shade * 0.62, 0.62, 1.28), reliefAmt);
+    float reliefAmt = uReliefStrength * (uMapMode == 1 ? 0.32 : 0.92);
+    color *= mix(1.0, clamp(0.62 + shade * 0.72, 0.50, 1.38), reliefAmt);
+
+    // Subtle rocky crest highlight & snow-dusted alpine peaks on steep mountain ridges
+    if (ruggedAmt > 0.4 && uMapMode == 0) {
+      float crest = smoothstep(0.54, 0.88, ridgeVal) * ruggedAmt * uReliefStrength;
+      vec3 crestCol = (terrain == 9u) ? vec3(0.84, 0.87, 0.90) : vec3(0.58, 0.57, 0.55);
+      float valley = smoothstep(0.45, 0.12, ridgeVal) * ruggedAmt * uReliefStrength;
+      color = mix(color, crestCol, crest * (terrain == 9u ? 0.52 : 0.34));
+      color *= (1.0 - valley * 0.24);
+    }
   } else {
     // Subtle bathymetry contour rings in ocean
     float band = abs(fract(elevU8 * 0.09) - 0.5);
@@ -311,7 +364,7 @@ void main() {
 
   // Connected Rivers (dark riverbed outline + crisp steel-cyan water core)
   if (riverBank > 0.01) {
-    float riverVis = smoothstep(2.2, 5.2, uZoom);
+    float riverVis = smoothstep(1.6, 4.2, uZoom);
     vec3 bankCol = vec3(0.04, 0.09, 0.13);
     vec3 coreCol = (uMapMode == 1) ? vec3(0.14, 0.34, 0.46) : vec3(0.21, 0.51, 0.67);
     color = mix(color, bankCol, riverBank * 0.65 * riverVis);
@@ -325,7 +378,7 @@ void main() {
   }
 
   // Zoom-adaptive crisp hex grid lines
-  float gridFade = smoothstep(5.5, 16.0, uZoom) * uGridOpacity;
+  float gridFade = smoothstep(4.2, 12.5, uZoom) * uGridOpacity;
   if (gridFade > 0.005) {
     float lineW = clamp(pxWorld * 0.85, 0.012, 0.055);
     float edgeLine = 1.0 - smoothstep(lineW * 0.3, lineW, minEdgeDist);
