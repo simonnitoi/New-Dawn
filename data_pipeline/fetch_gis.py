@@ -25,14 +25,14 @@ NE_FILES = [
     "ne_50m_glaciated_areas.geojson",
     "ne_50m_geography_regions_polys.geojson",
     "ne_50m_geography_regions_elevation_points.geojson",
-    "ne_50m_bathymetry_K_200.geojson",
-    "ne_50m_bathymetry_I_2000.geojson",
     "ne_50m_admin_0_countries.geojson",
+    "ne_50m_admin_1_states_provinces.geojson",
     "ne_50m_populated_places_simple.geojson",
 ]
 
 EXTRA_FILES = [
     ("cities15000.zip", ["https://download.geonames.org/export/dump/cities15000.zip"]),
+    ("admin1CodesASCII.txt", ["https://download.geonames.org/export/dump/admin1CodesASCII.txt"]),
     ("earth_topology.png", [
         "https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-topology.png",
         "https://unpkg.com/three-globe/example/img/earth-topology.png",

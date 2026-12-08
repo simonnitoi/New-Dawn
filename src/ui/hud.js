@@ -1,9 +1,9 @@
 /**
- * New Dawn — Step 1 Gritty Command-Bunker HUD Controller
- * Manages Map Modes, Hex Dossier Inspector, Theater Jumps, Display Controls, and Telemetry.
+ * New Dawn — Step 2 Gritty Command-Bunker HUD Controller
+ * Manages 5 Map Modes, 3-Tier Country/District/Tile Dossier, Border Sandbox, and Telemetry.
  */
 
-import { MAP_W, MAP_H, TOTAL_HEXES, TERRAIN_INFO, GEO_FLAG, MAP_MODE } from '../core/constants.js';
+import { MAP_W, TOTAL_HEXES, TERRAIN_INFO, GEO_FLAG, MAP_MODE } from '../core/constants.js';
 import { hexToLatLon, hexWidthKm, latLonToHex, hexToWorld } from '../core/hexMath.js';
 
 const THEATERS = [
@@ -24,9 +24,12 @@ function formatPop(n) {
   return String(n);
 }
 
+function rgbCss(c) {
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
 function estimateElevMeters(elevU8, isLand) {
   if (!isLand) {
-    // Ocean depth approx 0m..5500m below sea level
     const depth = Math.round(((100 - Math.min(100, elevU8)) / 88) * 5200);
     return `-${depth.toLocaleString()} m`;
   }
@@ -41,15 +44,19 @@ function formatLatLon(lat, lon) {
   return `${Math.abs(lat).toFixed(2)}°${ns}, ${Math.abs(lon).toFixed(2)}°${ew}`;
 }
 
-export class Step1HUD {
-  constructor({ world, places, renderer, overlay, camera }) {
+export class Step2HUD {
+  constructor({ world, political, places, renderer, overlay, camera }) {
     this.world = world;
+    this.political = political;
     this.places = places;
     this.renderer = renderer;
     this.overlay = overlay;
     this.camera = camera;
 
-    // Index places by hex for instant city name lookup in Hex Dossier
+    this.brushMode = 'inspect'; // inspect | annex-hex | occupy-hex | annex-dist | occupy-dist
+    this.activeBrushCountryId = political.countries[0]?.id || 1;
+    this.lastInspectedHex = null;
+
     this.placeByHex = new Map();
     for (const p of places) {
       const idx = p.r * MAP_W + p.c;
@@ -65,11 +72,14 @@ export class Step1HUD {
     this.elDossierCoord = document.getElementById('dossier-coord');
     this.elLegend = document.getElementById('legend-body');
     this.elLegendTitle = document.getElementById('legend-title');
+    this.elBrushStatus = document.getElementById('brush-status');
+    this.elBrushSelect = document.getElementById('brush-country');
 
     this._initGlobalSummary();
     this._initTheaterBar();
+    this._initBorderSandbox();
     this._initControls();
-    this.setMapMode(MAP_MODE.TERRAIN);
+    this.setMapMode(MAP_MODE.POLITICAL);
   }
 
   _initGlobalSummary() {
@@ -80,7 +90,8 @@ export class Step1HUD {
       totalPop += this.world.basePop[i];
     }
     this.elGlobalStats.innerHTML =
-      `<span class="telemetry-item">GRID <b>${MAP_W}×${MAP_H}</b> (${TOTAL_HEXES.toLocaleString()})</span>` +
+      `<span class="telemetry-item">NATIONS <b>${this.political.countries.length}</b></span>` +
+      `<span class="telemetry-item">DISTRICTS <b>${this.political.districts.length}</b></span>` +
       `<span class="telemetry-item">LAND <b>${land.toLocaleString()}</b></span>` +
       `<span class="telemetry-item accent">WORLD POP <b>${formatPop(totalPop)}</b></span>`;
   }
@@ -104,6 +115,77 @@ export class Step1HUD {
     }
   }
 
+  _initBorderSandbox() {
+    // Populate country selector sorted alphabetically
+    const sorted = [...this.political.countries].sort((a, b) => a.name.localeCompare(b.name));
+    this.elBrushSelect.innerHTML = sorted
+      .map((c) => `<option value="${c.id}">${c.name} (${c.iso})</option>`)
+      .join('');
+    // Default active brush to United States or first nation
+    const usa = sorted.find((c) => c.iso === 'USA') || sorted[0];
+    if (usa) {
+      this.activeBrushCountryId = usa.id;
+      this.elBrushSelect.value = String(usa.id);
+    }
+
+    this.elBrushSelect.addEventListener('change', () => {
+      this.activeBrushCountryId = Number(this.elBrushSelect.value);
+    });
+
+    this.brushButtons = Array.from(document.querySelectorAll('[data-brush]'));
+    for (const btn of this.brushButtons) {
+      btn.addEventListener('click', () => {
+        this.setBrushMode(btn.dataset.brush);
+      });
+    }
+
+    document.getElementById('btn-pick-selected').addEventListener('click', () => {
+      if (this.lastInspectedHex && this.lastInspectedHex.idx >= 0) {
+        const info = this.political.getHexInfo(this.lastInspectedHex.idx);
+        if (info && info.owner) {
+          this.activeBrushCountryId = info.owner.id;
+          this.elBrushSelect.value = String(info.owner.id);
+        }
+      }
+    });
+
+    document.getElementById('btn-reset-borders').addEventListener('click', () => {
+      this.political.resetBorders();
+      if (this.lastInspectedHex) this.inspectHex(this.lastInspectedHex);
+    });
+  }
+
+  setBrushMode(mode) {
+    this.brushMode = mode;
+    for (const btn of this.brushButtons) {
+      btn.classList.toggle('active', btn.dataset.brush === mode);
+    }
+    this.elBrushStatus.textContent = mode.toUpperCase().replace('-', ' ');
+  }
+
+  /** Apply active Border Sandbox action to a clicked/painted hex. Returns true if border mutated. */
+  applyBrushAt(hex) {
+    if (!hex || hex.idx < 0 || this.brushMode === 'inspect') return false;
+    const idx = hex.idx;
+    if (this.world.terrain[idx] < 2) return false; // Strictly land-only borders!
+    const cid = this.activeBrushCountryId;
+    const did = this.world.districtId[idx];
+    let changed = false;
+    if (this.brushMode === 'annex-hex') {
+      changed = this.political.setHexOwner(idx, cid);
+    } else if (this.brushMode === 'occupy-hex') {
+      changed = this.political.setHexController(idx, cid);
+    } else if (this.brushMode === 'annex-dist' && did > 0) {
+      changed = this.political.transferDistrict(did, cid);
+    } else if (this.brushMode === 'occupy-dist' && did > 0) {
+      changed = this.political.occupyDistrict(did, cid);
+    }
+    if (changed) {
+      this.inspectHex(hex);
+    }
+    return changed;
+  }
+
   _initControls() {
     this.modeButtons = Array.from(document.querySelectorAll('[data-map-mode]'));
     for (const btn of this.modeButtons) {
@@ -122,17 +204,17 @@ export class Step1HUD {
       this.renderer.reliefStrength = Number(reliefSlider.value) / 100;
     });
 
-    const btnCities = document.getElementById('toggle-cities');
-    btnCities.addEventListener('click', () => {
-      this.overlay.showCities = !this.overlay.showCities;
-      btnCities.classList.toggle('active', this.overlay.showCities);
-    });
-
-    const btnGrat = document.getElementById('toggle-graticule');
-    btnGrat.addEventListener('click', () => {
-      this.overlay.showGraticule = !this.overlay.showGraticule;
-      btnGrat.classList.toggle('active', this.overlay.showGraticule);
-    });
+    const wireToggle = (id, prop) => {
+      const btn = document.getElementById(id);
+      btn.addEventListener('click', () => {
+        this.overlay[prop] = !this.overlay[prop];
+        btn.classList.toggle('active', this.overlay[prop]);
+      });
+    };
+    wireToggle('toggle-countries', 'showCountries');
+    wireToggle('toggle-districts', 'showDistricts');
+    wireToggle('toggle-cities', 'showCities');
+    wireToggle('toggle-graticule', 'showGraticule');
   }
 
   setMapMode(mode) {
@@ -144,7 +226,22 @@ export class Step1HUD {
   }
 
   _renderLegend(mode) {
-    if (mode === MAP_MODE.TERRAIN) {
+    if (mode === MAP_MODE.POLITICAL) {
+      this.elLegendTitle.textContent = 'POLITICAL BORDERS & CONTROL';
+      this.elLegend.innerHTML =
+        `<div class="legend-grid">` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#44668a"></span><span>Sovereign Border</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:repeating-linear-gradient(45deg,#44668a,#44668a 3px,#92483e 3px,#92483e 6px)"></span><span>Occupation Hatch</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#eb3d2e"></span><span>Active Frontline</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#c8a24b"></span><span>Selected District</span></div>` +
+        `</div>`;
+    } else if (mode === MAP_MODE.DISTRICTS) {
+      this.elLegendTitle.textContent = `FIXED REGIONAL DISTRICTS (${this.political.districts.length})`;
+      this.elLegend.innerHTML =
+        `<div style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);line-height:1.45">` +
+        `Fixed administrative units holding future economy, industry, and peace-treaty transfers. Click any land tile to outline its District.` +
+        `</div>`;
+    } else if (mode === MAP_MODE.TERRAIN) {
       this.elLegendTitle.textContent = 'TERRAIN CLASSIFICATION (14)';
       this.elLegend.innerHTML = `<div class="legend-grid">${
         TERRAIN_INFO.map((t) =>
@@ -171,21 +268,32 @@ export class Step1HUD {
     }
     const tInfo = TERRAIN_INFO[this.world.terrain[hex.idx]];
     const pop = this.world.basePop[hex.idx];
-    const ll = hexToLatLon(hex.col, hex.row);
-    const place = this.placeByHex.get(hex.idx);
-    const cityStr = place ? `<span>CITY <b>${place.n}</b></span>` : '';
-    this.elCursor.innerHTML =
-      `<span>HEX <b>${hex.col},${hex.row}</b></span>` +
-      `<span><b>${formatLatLon(ll.lat, ll.lon)}</b></span>` +
-      `<span><b>${tInfo.name}</b></span>` +
-      `<span>POP <b>${pop > 0 ? pop.toLocaleString() : '—'}</b></span>` +
-      cityStr;
+    const pInfo = this.political.getHexInfo(hex.idx);
+
+    if (pInfo && pInfo.owner) {
+      const distStr = pInfo.district ? ` / <b>${pInfo.district.name}</b>` : '';
+      const occStr = pInfo.isOccupied ? ` · <b style="color:#eb6a60">OCC: ${pInfo.controller.iso}</b>` : '';
+      this.elCursor.innerHTML =
+        `<span><b>${pInfo.owner.name}</b>${distStr}${occStr}</span>` +
+        `<span><b>${tInfo.name}</b></span>` +
+        `<span>POP <b>${pop.toLocaleString()}</b></span>` +
+        `<span>HEX <b>${hex.col},${hex.row}</b></span>`;
+    } else {
+      const ll = hexToLatLon(hex.col, hex.row);
+      this.elCursor.innerHTML =
+        `<span><b>${tInfo.name}</b></span>` +
+        `<span><b>${formatLatLon(ll.lat, ll.lon)}</b></span>` +
+        `<span>HEX <b>${hex.col},${hex.row}</b></span>`;
+    }
   }
 
   inspectHex(hex) {
+    this.lastInspectedHex = hex;
     if (!hex || hex.idx < 0) {
+      this.renderer.selectedDistrict = 0;
+      this.renderer.selectedCountry = 0;
       this.elDossierCoord.textContent = 'NO SELECTION';
-      this.elDossier.innerHTML = `<div class="dossier-empty">Click any hex tile on the map to inspect terrain, elevation, rivers, and 2025 population.<br><br>Controls: Drag / WASD to pan · Scroll to zoom · Keys 1–3 switch map modes.</div>`;
+      this.elDossier.innerHTML = `<div class="dossier-empty">Click any land hex to inspect its Country, Fixed District, terrain, and 2025 population.<br><br>Keys 1–5 switch map modes · Use Border Sandbox (top-right) to test changeable borders &amp; wartime occupation hatching.</div>`;
       return;
     }
 
@@ -197,23 +305,54 @@ export class Step1HUD {
     const ll = hexToLatLon(hex.col, hex.row);
     const widthKm = Math.round(hexWidthKm(ll.lat));
     const place = this.placeByHex.get(idx);
+    const pInfo = this.political.getHexInfo(idx);
 
+    this.renderer.selectedDistrict = pInfo?.district ? pInfo.district.id : 0;
+    this.renderer.selectedCountry = pInfo?.owner ? pInfo.owner.id : 0;
     this.elDossierCoord.textContent = `HEX [${hex.col}, ${hex.row}]`;
+
+    let headerHtml = '';
+    if (pInfo && pInfo.owner) {
+      const c = pInfo.owner;
+      headerHtml += `
+        <div class="country-card">
+          <div class="country-left">
+            <div class="country-swatch" style="background:${rgbCss(c.color)}"></div>
+            <div style="min-width:0">
+              <div class="country-name">${c.name} <span style="color:var(--text-muted);font-weight:400;font-size:11px">[${c.iso}]</span></div>
+              <div class="country-meta">${c.region} · Cap: ${c.capitalName}</div>
+              <div class="country-meta">Pop ${formatPop(c.population)} · ${c.districtCount} dists · ${c.hexCount.toLocaleString()} hexes</div>
+            </div>
+          </div>
+        </div>`;
+      if (pInfo.isOccupied && pInfo.controller) {
+        headerHtml += `<div class="occupied-banner">OCCUPIED BY ${pInfo.controller.name.toUpperCase()} (${pInfo.controller.iso}) · LEGAL OWNER: ${c.iso}</div>`;
+      }
+      if (pInfo.district) {
+        const d = pInfo.district;
+        headerHtml += `
+          <div class="district-strip">
+            <div>DISTRICT <b>${d.name}</b></div>
+            <span>${formatPop(d.population)} · ${d.hexCount} hex${d.coastal ? ' · Coast' : ''}</span>
+          </div>`;
+      }
+    }
 
     const tags = [];
     if (place) tags.push(`<span class="geo-tag city">${place.k ? '★ ' : ''}${place.n}</span>`);
-    if (flags & GEO_FLAG.MAJOR_CITY) tags.push(`<span class="geo-tag city">MEGACITY HUB</span>`);
+    if (flags & GEO_FLAG.MAJOR_CITY) tags.push(`<span class="geo-tag city">MEGACITY</span>`);
     if (flags & GEO_FLAG.COASTAL) tags.push(`<span class="geo-tag">COASTAL</span>`);
-    if (flags & GEO_FLAG.PORT) tags.push(`<span class="geo-tag">NATURAL PORT</span>`);
-    if (flags & GEO_FLAG.RIVER_MASK) tags.push(`<span class="geo-tag">MAJOR RIVER</span>`);
-    if (flags & GEO_FLAG.STRAIT) tags.push(`<span class="geo-tag city">STRATEGIC STRAIT</span>`);
-    if (flags & GEO_FLAG.LAKE) tags.push(`<span class="geo-tag">INLAND LAKE</span>`);
+    if (flags & GEO_FLAG.PORT) tags.push(`<span class="geo-tag">PORT</span>`);
+    if (flags & GEO_FLAG.RIVER_MASK) tags.push(`<span class="geo-tag">RIVER</span>`);
+    if (flags & GEO_FLAG.STRAIT) tags.push(`<span class="geo-tag city">STRAIT</span>`);
+    if (flags & GEO_FLAG.LAKE) tags.push(`<span class="geo-tag">LAKE</span>`);
     if (flags & GEO_FLAG.IMPASSABLE) tags.push(`<span class="geo-tag warn">IMPASSABLE</span>`);
 
     const defPct = `${tInfo.defBonus >= 0 ? '+' : ''}${Math.round(tInfo.defBonus * 100)}%`;
     const moveText = tInfo.moveCost >= 50 ? 'BLOCKED' : `${tInfo.moveCost.toFixed(1)}×`;
 
     this.elDossier.innerHTML = `
+      ${headerHtml}
       <div class="terrain-banner">
         <div class="terrain-swatch" style="background:${tInfo.color}"></div>
         <div>
@@ -223,7 +362,7 @@ export class Step1HUD {
       </div>
       <div class="stat-grid">
         <div class="stat-box">
-          <div class="stat-label">2025 Population</div>
+          <div class="stat-label">Tile 2025 Pop</div>
           <div class="stat-value ${pop >= 1_000_000 ? 'amber' : ''}">${tInfo.land ? pop.toLocaleString() : 'Uninhabited'}</div>
         </div>
         <div class="stat-box">

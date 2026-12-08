@@ -1,9 +1,9 @@
 /**
- * New Dawn — Canvas2D Tactical Overlay (City Markers, Lat/Lon Graticule & Scale Bar)
+ * New Dawn — Canvas2D Tactical Overlay (Country Labels, District Labels, Cities & Graticule)
  * Synchronized pixel-for-pixel with the cylindrical WebGL2 camera.
  */
 
-import { WORLD_W, WORLD_H, LAT_NORTH, LAT_SOUTH } from '../core/constants.js';
+import { WORLD_W, WORLD_H, LAT_NORTH, LAT_SOUTH, MAP_MODE } from '../core/constants.js';
 import { hexToWorld, millerY } from '../core/hexMath.js';
 
 const Y_NORTH = millerY(LAT_NORTH);
@@ -15,6 +15,10 @@ export class TacticalOverlay {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.places = [];
+    this.countries = [];
+    this.districts = [];
+    this.showCountries = true;
+    this.showDistricts = true;
     this.showCities = true;
     this.showGraticule = true;
     this.cssWidth = 1;
@@ -37,6 +41,11 @@ export class TacticalOverlay {
     });
   }
 
+  setPolitical(political) {
+    this.countries = political.countries;
+    this.districts = political.districts;
+  }
+
   resize(cssW, cssH, dpr = window.devicePixelRatio || 1) {
     this.cssWidth = Math.max(1, cssW);
     this.cssHeight = Math.max(1, cssH);
@@ -45,7 +54,7 @@ export class TacticalOverlay {
     this.canvas.height = Math.round(this.cssHeight * this.dpr);
   }
 
-  render(camera) {
+  render(camera, mapMode = MAP_MODE.POLITICAL) {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
@@ -53,26 +62,32 @@ export class TacticalOverlay {
     if (this.showGraticule) {
       this._drawGraticule(ctx, camera);
     }
+    // Shared screen-space collision boxes prevent country, district, and city labels from overlapping
+    const placedBoxes = [];
+    if (this.showCountries && this.countries.length > 0 && mapMode !== MAP_MODE.DISTRICTS) {
+      this._drawCountryLabels(ctx, camera, mapMode, placedBoxes);
+    }
+    if (this.showDistricts && this.districts.length > 0 && (mapMode === MAP_MODE.DISTRICTS || camera.zoom >= 13.5)) {
+      this._drawDistrictLabels(ctx, camera, mapMode, placedBoxes);
+    }
     if (this.showCities && this.places.length > 0) {
-      this._drawCities(ctx, camera);
+      this._drawCities(ctx, camera, mapMode, placedBoxes);
     }
   }
 
   _drawGraticule(ctx, camera) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(130, 165, 190, 0.10)';
     ctx.lineWidth = 1;
     ctx.font = '10px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = 'rgba(145, 168, 185, 0.38)';
+    ctx.fillStyle = 'rgba(145, 168, 185, 0.36)';
 
-    // Latitude parallels (every 30 deg, plus Equator highlighted)
     for (const lat of [-30, 0, 30, 60]) {
       const yFrac = (Y_NORTH - millerY(lat)) / Y_SPAN;
       const wy = yFrac * WORLD_H;
       const sy = this.cssHeight * 0.5 + (wy - camera.y) * camera.zoom;
       if (sy < -10 || sy > this.cssHeight + 10) continue;
       ctx.beginPath();
-      ctx.strokeStyle = lat === 0 ? 'rgba(200, 162, 75, 0.17)' : 'rgba(130, 165, 190, 0.09)';
+      ctx.strokeStyle = lat === 0 ? 'rgba(200, 162, 75, 0.16)' : 'rgba(130, 165, 190, 0.08)';
       ctx.moveTo(0, sy);
       ctx.lineTo(this.cssWidth, sy);
       ctx.stroke();
@@ -80,11 +95,10 @@ export class TacticalOverlay {
       ctx.fillText(lbl, 10, sy - 4);
     }
 
-    // Longitude meridians every 30 deg (wrapped smoothly across viewport)
     const halfWorldW = (this.cssWidth * 0.5) / camera.zoom;
     const minLonStep = Math.floor((camera.x - halfWorldW) / (WORLD_W / 12)) - 1;
     const maxLonStep = Math.ceil((camera.x + halfWorldW) / (WORLD_W / 12)) + 1;
-    ctx.strokeStyle = 'rgba(130, 165, 190, 0.08)';
+    ctx.strokeStyle = 'rgba(130, 165, 190, 0.07)';
     for (let s = minLonStep; s <= maxLonStep; s++) {
       const wx = s * (WORLD_W / 12);
       const sx = this.cssWidth * 0.5 + (wx - camera.x) * camera.zoom;
@@ -97,9 +111,126 @@ export class TacticalOverlay {
     ctx.restore();
   }
 
-  _drawCities(ctx, camera) {
+  _drawCountryLabels(ctx, camera, mapMode, placedBoxes) {
     const zoom = camera.zoom;
-    // Progressive density by zoom so global view stays clean and zooming in reveals ~1,000+ cities
+    // Fade country labels gently out at deep tactical zoom so cities & hexes dominate
+    const zoomAlpha = zoom > 18 ? Math.max(0.18, 1.0 - (zoom - 18) / 22) : 1.0;
+    const modeAlpha = mapMode === MAP_MODE.POLITICAL ? 0.92 : 0.62;
+    const alpha = zoomAlpha * modeAlpha;
+    if (alpha <= 0.05) return;
+
+    const halfWorldW = (this.cssWidth * 0.5) / zoom;
+    const minWrap = Math.floor((camera.x - halfWorldW) / WORLD_W);
+    const maxWrap = Math.ceil((camera.x + halfWorldW) / WORLD_W);
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < this.countries.length; i++) {
+      const c = this.countries[i];
+      if (c.hexCount === 0) continue;
+
+      // Pixel width budget of this nation's core landmass
+      const approxPx = c.labelSpan * zoom;
+      if (approxPx < 24) continue;
+
+      const fontSize = Math.max(9.5, Math.min(24, approxPx * 0.165));
+      const label = c.name.toUpperCase();
+      ctx.font = `700 ${fontSize.toFixed(1)}px "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
+      const textW = ctx.measureText(label).width;
+      if (textW > approxPx * 1.45 && zoom < 12) continue;
+
+      for (let wrap = minWrap; wrap <= maxWrap; wrap++) {
+        const wx = c.labelX + wrap * WORLD_W;
+        const sx = this.cssWidth * 0.5 + (wx - camera.x) * zoom;
+        const sy = this.cssHeight * 0.5 + (c.labelY - camera.y) * zoom;
+        if (sx < -120 || sx > this.cssWidth + 120 || sy < 44 || sy > this.cssHeight - 30) continue;
+
+        const padX = textW * 0.52 + 6;
+        const padY = fontSize * 0.55 + 3;
+        const box = [sx - padX, sy - padY, sx + padX, sy + padY];
+        let hit = false;
+        for (let b = 0; b < placedBoxes.length; b++) {
+          const o = placedBoxes[b];
+          if (box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) continue;
+        placedBoxes.push(box);
+
+        ctx.lineWidth = Math.max(2.5, fontSize * 0.22);
+        ctx.strokeStyle = `rgba(8, 12, 16, ${(0.82 * alpha).toFixed(2)})`;
+        ctx.strokeText(label, sx, sy);
+        ctx.fillStyle = `rgba(232, 238, 242, ${(0.92 * alpha).toFixed(2)})`;
+        ctx.fillText(label, sx, sy);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawDistrictLabels(ctx, camera, mapMode, placedBoxes) {
+    const zoom = camera.zoom;
+    const minSpanPx = mapMode === MAP_MODE.DISTRICTS ? 34 : 58;
+    const halfWorldW = (this.cssWidth * 0.5) / zoom;
+    const minWrap = Math.floor((camera.x - halfWorldW) / WORLD_W);
+    const maxWrap = Math.ceil((camera.x + halfWorldW) / WORLD_W);
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = mapMode === MAP_MODE.DISTRICTS ? 10.5 : 9.5;
+    ctx.font = `600 ${fontSize}px "Cascadia Mono", Consolas, monospace`;
+
+    for (let i = 0; i < this.districts.length; i++) {
+      const d = this.districts[i];
+      const approxPx = Math.sqrt(d.hexCount) * zoom;
+      if (approxPx < minSpanPx) continue;
+
+      const label = d.name;
+      const textW = ctx.measureText(label).width;
+      if (textW > approxPx * 1.35) continue;
+
+      for (let wrap = minWrap; wrap <= maxWrap; wrap++) {
+        const wx = d.centerX + wrap * WORLD_W;
+        const sx = this.cssWidth * 0.5 + (wx - camera.x) * zoom;
+        const sy = this.cssHeight * 0.5 + (d.centerY - camera.y) * zoom;
+        if (sx < -80 || sx > this.cssWidth + 80 || sy < 44 || sy > this.cssHeight - 36) continue;
+
+        const box = [sx - textW * 0.55, sy - 8, sx + textW * 0.55, sy + 8];
+        let hit = false;
+        for (let b = 0; b < placedBoxes.length; b++) {
+          const o = placedBoxes[b];
+          if (box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) continue;
+        placedBoxes.push(box);
+
+        const alpha = mapMode === MAP_MODE.DISTRICTS ? 0.90 : 0.62;
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = `rgba(9, 13, 17, ${(0.82 * alpha).toFixed(2)})`;
+        ctx.strokeText(label, sx, sy);
+        ctx.fillStyle = mapMode === MAP_MODE.DISTRICTS
+          ? `rgba(235, 214, 152, ${alpha})`
+          : `rgba(195, 208, 218, ${alpha})`;
+        ctx.fillText(label, sx, sy);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawCities(ctx, camera, mapMode, placedBoxes) {
+    const zoom = camera.zoom;
+    // In Political/Districts mode at global zoom, let country names breathe; reveal cities cleanly on zoom
+    if ((mapMode === MAP_MODE.POLITICAL || mapMode === MAP_MODE.DISTRICTS) && zoom < 4.0) {
+      return;
+    }
+
     let minPop = 5_000_000;
     let maxLabels = 42;
     let showAllCaps = false;
@@ -109,17 +240,16 @@ export class TacticalOverlay {
     if (zoom >= 20.0) { minPop = 0;        maxLabels = 1200; showAllCaps = true; }
 
     ctx.save();
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const fontSize = zoom >= 16 ? 11.5 : 10.5;
     ctx.font = `600 ${fontSize}px "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
 
-    // Repeat copies across cylindrical wraps that intersect the viewport
     const halfWorldW = (this.cssWidth * 0.5) / zoom;
     const minWrap = Math.floor((camera.x - halfWorldW) / WORLD_W);
     const maxWrap = Math.ceil((camera.x + halfWorldW) / WORLD_W);
 
     let drawn = 0;
-    const placedBoxes = [];
 
     for (let i = 0; i < this.places.length && drawn < maxLabels; i++) {
       const p = this.places[i];
@@ -144,7 +274,6 @@ export class TacticalOverlay {
         if (collides) continue;
         placedBoxes.push(box);
 
-        // Tactical city marker (amber square for capitals, hollow pip for metros)
         if (p.isCapital) {
           ctx.fillStyle = '#0d1114';
           ctx.fillRect(sx - 3.5, sy - 3.5, 7, 7);
@@ -152,7 +281,7 @@ export class TacticalOverlay {
           ctx.fillRect(sx - 2.2, sy - 2.2, 4.4, 4.4);
         } else {
           ctx.beginPath();
-          ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
           ctx.fillStyle = '#0d1114';
           ctx.fill();
           ctx.strokeStyle = '#d6dce0';
@@ -160,7 +289,6 @@ export class TacticalOverlay {
           ctx.stroke();
         }
 
-        // Crisp readable haloed label
         const tx = sx + 7;
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(9, 13, 17, 0.85)';

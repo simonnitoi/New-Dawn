@@ -139,13 +139,18 @@ function main() {
   const mainBundle = bundleEntry(path.join(SRC, 'main.js'));
 
   const hexBinPath = path.join(DATA, 'world_hexes.bin.gz');
+  const metaPath = path.join(DATA, 'world_meta.json.gz');
   const placesPath = path.join(DATA, 'world_places.json.gz');
   if (!fs.existsSync(hexBinPath)) {
     throw new Error('Missing data/world_hexes.bin.gz — run data_pipeline/bake_world_map.py first.');
   }
+  if (!fs.existsSync(metaPath)) {
+    throw new Error('Missing data/world_meta.json.gz — run data_pipeline/bake_political.py first.');
+  }
 
   const embeddedData = {
     worldHexesB64: readB64(hexBinPath),
+    worldMetaB64: readB64(metaPath),
     worldPlacesB64: fs.existsSync(placesPath) ? readB64(placesPath) : null,
   };
   const dataScript = `window.__NEW_DAWN_DATA__ = ${JSON.stringify(embeddedData)};`;

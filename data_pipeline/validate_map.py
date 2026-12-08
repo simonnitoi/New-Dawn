@@ -74,7 +74,7 @@ def main() -> int:
     magic, w, h, ver, _ = struct.unpack_from("<IHHII", raw, 0)
     assert magic == BINARY_MAGIC, f"Bad magic: {hex(magic)}"
     assert (w, h) == (MAP_W, MAP_H), f"Bad dims: {w}x{h}"
-    assert ver == 1, f"Bad version: {ver}"
+    assert ver in (1, 2), f"Bad version: {ver}"
 
     n = w * h
     off = 16

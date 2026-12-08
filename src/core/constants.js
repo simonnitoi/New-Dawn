@@ -73,12 +73,13 @@ export const GEO_FLAG = Object.freeze({
   LAKE:        1 << 11,
 });
 
-// Map Modes (Step 1 ships Terrain + Population + Elevation; Step 2+ unlock Political/District/etc.)
+// Map Modes (Keys 1-5)
 export const MAP_MODE = Object.freeze({
-  TERRAIN: 0,
-  POPULATION: 1,
-  ELEVATION: 2,
-  POLITICAL: 3,
+  POLITICAL: 0,
+  DISTRICTS: 1,
+  TERRAIN: 2,
+  POPULATION: 3,
+  ELEVATION: 4,
 });
 
 export const BINARY_MAGIC = 0x4E444D31; // "NDM1" (New Dawn Map v1)

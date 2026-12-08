@@ -1,37 +1,41 @@
 /**
- * New Dawn — Main Entrypoint (Chunk 1 Step 1)
- * Inflates embedded gzipped GIS buffers, boots WebGL2 + Canvas2D + HUD, and runs at 60 FPS.
+ * New Dawn — Main Entrypoint (Chunk 1 Step 2)
+ * Inflates embedded gzipped GIS & political buffers, boots PoliticalState + WebGL2 + Overlay + HUD.
  */
 
 import { MAP_MODE } from './core/constants.js';
 import { base64ToBytes, gunzipBytes, unpackWorldHexes } from './core/binaryCodec.js';
+import { PoliticalState } from './sim/politicalState.js';
 import { MapCamera } from './render/camera.js';
 import { WebGLHexMap } from './render/webglMap.js';
 import { TacticalOverlay } from './render/tacticalOverlay.js';
-import { Step1HUD } from './ui/hud.js';
+import { Step2HUD } from './ui/hud.js';
 
 async function bootstrap() {
   const statusEl = document.getElementById('load-status');
   const overlayEl = document.getElementById('loading-overlay');
 
   try {
-    statusEl.textContent = 'DECOMPRESSING 800×400 EARTH HEX THEATER...';
+    statusEl.textContent = 'DECOMPRESSING 800×400 EARTH THEATER & POLITICAL BORDERS...';
     const embedded = window.__NEW_DAWN_DATA__;
-    if (!embedded || !embedded.worldHexesB64) {
-      throw new Error('Embedded world_hexes data missing. Rebuild via node tools/build.mjs.');
+    if (!embedded || !embedded.worldHexesB64 || !embedded.worldMetaB64) {
+      throw new Error('Embedded map/political data missing. Rebuild via node tools/build.mjs.');
     }
 
-    const [hexBytes, placesBytes] = await Promise.all([
+    const [hexBytes, metaBytes, placesBytes] = await Promise.all([
       gunzipBytes(base64ToBytes(embedded.worldHexesB64)),
+      gunzipBytes(base64ToBytes(embedded.worldMetaB64)),
       embedded.worldPlacesB64 ? gunzipBytes(base64ToBytes(embedded.worldPlacesB64)) : Promise.resolve(null),
     ]);
 
     const world = unpackWorldHexes(
       hexBytes.buffer.slice(hexBytes.byteOffset, hexBytes.byteOffset + hexBytes.byteLength)
     );
+    const meta = JSON.parse(new TextDecoder().decode(metaBytes));
     const places = placesBytes ? JSON.parse(new TextDecoder().decode(placesBytes)) : [];
+    const political = new PoliticalState(world, meta);
 
-    statusEl.textContent = 'INITIALIZING WEBGL2 ANALYTICAL HEX ENGINE...';
+    statusEl.textContent = 'INITIALIZING WEBGL2 POLITICAL & TERRAIN ENGINE...';
     const viewport = document.getElementById('viewport');
     const glCanvas = document.getElementById('map-gl');
     const ovCanvas = document.getElementById('map-overlay');
@@ -41,7 +45,10 @@ async function bootstrap() {
     const overlay = new TacticalOverlay(ovCanvas);
 
     renderer.uploadWorldData(world);
+    renderer.uploadCountryPalette(political.countries);
+    renderer.uploadPoliticalState(political);
     overlay.setPlaces(places);
+    overlay.setPolitical(political);
 
     const handleResize = () => {
       const w = window.innerWidth;
@@ -54,15 +61,27 @@ async function bootstrap() {
     window.addEventListener('resize', handleResize);
     handleResize();
 
-    const hud = new Step1HUD({ world, places, renderer, overlay, camera });
+    const hud = new Step2HUD({ world, political, places, renderer, overlay, camera });
 
-    // Input wiring (mouse drag, cursor-anchored wheel zoom, click-to-inspect, keyboard)
+    // Input wiring: Left-click inspects (or paints in Border Sandbox); Drag pans (Middle-drag always pans)
     let dragStartX = 0;
     let dragStartY = 0;
+    let isPainting = false;
     let lastMoveTime = performance.now();
 
     viewport.addEventListener('mousedown', (e) => {
       if (e.button !== 0 && e.button !== 1) return;
+      const paintingMode = (e.button === 0 && hud.brushMode !== 'inspect');
+      if (paintingMode) {
+        isPainting = true;
+        const hit = camera.screenToHex(e.clientX, e.clientY);
+        if (hit.idx >= 0) {
+          renderer.selectedHex = { col: hit.col, row: hit.row };
+          hud.applyBrushAt(hit);
+        }
+        return;
+      }
+
       camera.isDragging = true;
       camera.dragMoved = false;
       camera.vx = 0;
@@ -77,6 +96,17 @@ async function bootstrap() {
 
     window.addEventListener('mousemove', (e) => {
       const now = performance.now();
+      if (isPainting && (e.target === glCanvas || e.target === viewport)) {
+        const hit = camera.screenToHex(e.clientX, e.clientY);
+        if (hit.idx >= 0) {
+          renderer.hoverHex = { col: hit.col, row: hit.row };
+          renderer.selectedHex = { col: hit.col, row: hit.row };
+          hud.applyBrushAt(hit);
+          hud.updateHover(hit);
+        }
+        return;
+      }
+
       if (camera.isDragging) {
         const dx = e.clientX - camera.lastMouseX;
         const dy = e.clientY - camera.lastMouseY;
@@ -85,8 +115,8 @@ async function bootstrap() {
         }
         camera.panByPixels(dx, dy);
         const dt = Math.max(0.008, (now - lastMoveTime) / 1000);
-        camera.vx = dx / dt * 0.35;
-        camera.vy = dy / dt * 0.35;
+        camera.vx = (dx / dt) * 0.35;
+        camera.vy = (dy / dt) * 0.35;
         camera.lastMouseX = e.clientX;
         camera.lastMouseY = e.clientY;
         lastMoveTime = now;
@@ -94,16 +124,16 @@ async function bootstrap() {
 
       if (e.target === glCanvas || e.target === viewport) {
         const hit = camera.screenToHex(e.clientX, e.clientY);
-        if (hit.idx >= 0) {
-          renderer.hoverHex = { col: hit.col, row: hit.row };
-        } else {
-          renderer.hoverHex = { col: -1, row: -1 };
-        }
+        renderer.hoverHex = hit.idx >= 0 ? { col: hit.col, row: hit.row } : { col: -1, row: -1 };
         hud.updateHover(hit);
       }
     });
 
     window.addEventListener('mouseup', (e) => {
+      if (isPainting) {
+        isPainting = false;
+        return;
+      }
       if (!camera.isDragging) return;
       camera.isDragging = false;
       viewport.classList.remove('dragging');
@@ -126,12 +156,15 @@ async function bootstrap() {
     }, { passive: false });
 
     window.addEventListener('keydown', (e) => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
       camera.keys.add(e.code);
-      if (e.key === '1') hud.setMapMode(MAP_MODE.TERRAIN);
-      else if (e.key === '2') hud.setMapMode(MAP_MODE.POPULATION);
-      else if (e.key === '3') hud.setMapMode(MAP_MODE.ELEVATION);
+      if (e.key === '1') hud.setMapMode(MAP_MODE.POLITICAL);
+      else if (e.key === '2') hud.setMapMode(MAP_MODE.DISTRICTS);
+      else if (e.key === '3') hud.setMapMode(MAP_MODE.TERRAIN);
+      else if (e.key === '4') hud.setMapMode(MAP_MODE.POPULATION);
+      else if (e.key === '5') hud.setMapMode(MAP_MODE.ELEVATION);
       else if (e.key === 'Escape') {
+        hud.setBrushMode('inspect');
         renderer.selectedHex = { col: -1, row: -1 };
         hud.inspectHex(null);
       }
@@ -141,14 +174,11 @@ async function bootstrap() {
       camera.keys.delete(e.code);
     });
 
-    // Expose inspection hook for automated verification / future debug tools
-    window.__NEW_DAWN__ = { world, places, camera, renderer, overlay, hud };
+    window.__NEW_DAWN__ = { world, political, places, camera, renderer, overlay, hud };
 
-    // Fade out loading veil
     overlayEl.classList.add('hidden');
     setTimeout(() => overlayEl.remove(), 300);
 
-    // 60 FPS Render Loop
     let lastTs = performance.now();
     let fpsAccum = 0;
     let fpsFrames = 0;
@@ -159,8 +189,11 @@ async function bootstrap() {
       lastTs = ts;
 
       camera.update(dt);
+      if (political.dirty) {
+        renderer.uploadPoliticalState(political);
+      }
       renderer.render(camera, ts * 0.001);
-      overlay.render(camera);
+      overlay.render(camera, renderer.mapMode);
 
       fpsAccum += dt;
       fpsFrames++;

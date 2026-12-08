@@ -22,7 +22,7 @@
       <div class="brand">
         <div class="brand-mark"></div>
         <div class="brand-title">NEW DAWN</div>
-        <div class="brand-tag">CHUNK 1 · STEP 1 // EARTH HEX MAP</div>
+        <div class="brand-tag">CHUNK 1 · STEP 2 // COUNTRIES &amp; DISTRICTS</div>
       </div>
       <div class="telemetry-strip" id="global-stats"></div>
       <div class="telemetry-strip">
@@ -32,15 +32,34 @@
 
     <div id="theater-bar" class="panel"></div>
 
+    <section id="border-tools" class="panel">
+      <div class="panel-header">
+        <span class="panel-title">BORDER SANDBOX</span>
+        <span class="panel-subtitle" id="brush-status" style="white-space:nowrap">INSPECT</span>
+      </div>
+      <div class="tool-grid">
+        <button class="btn-tactical active" data-brush="inspect">INSPECT</button>
+        <button class="btn-tactical" data-brush="annex-hex">ANNEX HEX</button>
+        <button class="btn-tactical" data-brush="occupy-hex">OCCUPY HEX</button>
+        <button class="btn-tactical" data-brush="annex-dist">ANNEX DIST</button>
+        <button class="btn-tactical" data-brush="occupy-dist">OCCUPY DIST</button>
+        <button id="btn-reset-borders" class="btn-tactical btn-danger">RESET 2025</button>
+      </div>
+      <div class="tool-row">
+        <select id="brush-country" class="tactical-select" title="Active Country for Border Tools"></select>
+        <button id="btn-pick-selected" class="btn-tactical" title="Use selected hex's country">PICK</button>
+      </div>
+    </section>
+
     <aside id="hex-dossier" class="panel">
       <div class="panel-header">
-        <span class="panel-title">TILE DOSSIER</span>
+        <span class="panel-title">REGION &amp; TILE DOSSIER</span>
         <span class="panel-subtitle" id="dossier-coord">NO SELECTION</span>
       </div>
       <div id="dossier-body">
         <div class="dossier-empty">
-          Click any hex tile on the map to inspect terrain, elevation, rivers, and 2025 population.<br><br>
-          Controls: Drag / WASD to pan · Scroll to zoom · Keys 1–3 switch map modes.
+          Click any land hex to inspect its Country, Fixed District, terrain, and 2025 population.<br><br>
+          Keys 1–5 switch map modes · Drag / WASD to pan · Scroll to zoom · Use Border Sandbox to test changeable land borders &amp; occupation hatching.
         </div>
       </div>
     </aside>
@@ -50,7 +69,7 @@
     <div id="right-cluster">
       <section id="legend-panel" class="panel">
         <div class="panel-header">
-          <span class="panel-title" id="legend-title">TERRAIN LEGEND</span>
+          <span class="panel-title" id="legend-title">POLITICAL MAP</span>
         </div>
         <div id="legend-body"></div>
       </section>
@@ -58,30 +77,38 @@
       <section class="panel mode-panel">
         <div class="panel-header">
           <span class="panel-title">MAP MODES &amp; OPTICS</span>
-          <span class="panel-subtitle">KEYS 1–3</span>
+          <span class="panel-subtitle">KEYS 1–5</span>
         </div>
         <div class="mode-buttons">
           <button class="btn-tactical mode-btn active" data-map-mode="0">
-            <span>TERRAIN</span><span class="mode-key">[1]</span>
+            <span>POLIT</span><span class="mode-key">[1]</span>
           </button>
           <button class="btn-tactical mode-btn" data-map-mode="1">
-            <span>POPULATION</span><span class="mode-key">[2]</span>
+            <span>DIST</span><span class="mode-key">[2]</span>
           </button>
           <button class="btn-tactical mode-btn" data-map-mode="2">
-            <span>ELEVATION</span><span class="mode-key">[3]</span>
+            <span>TERR</span><span class="mode-key">[3]</span>
+          </button>
+          <button class="btn-tactical mode-btn" data-map-mode="3">
+            <span>POP</span><span class="mode-key">[4]</span>
+          </button>
+          <button class="btn-tactical mode-btn" data-map-mode="4">
+            <span>ELEV</span><span class="mode-key">[5]</span>
           </button>
         </div>
         <div class="control-row">
           <label for="slider-grid">HEX GRID</label>
-          <input id="slider-grid" type="range" min="0" max="100" value="65" />
+          <input id="slider-grid" type="range" min="0" max="100" value="55" />
         </div>
         <div class="control-row">
           <label for="slider-relief">TOPO RELIEF</label>
           <input id="slider-relief" type="range" min="0" max="100" value="85" />
         </div>
         <div class="toggle-row">
+          <button id="toggle-countries" class="btn-tactical active">NATIONS</button>
+          <button id="toggle-districts" class="btn-tactical active">DISTS</button>
           <button id="toggle-cities" class="btn-tactical active">CITIES</button>
-          <button id="toggle-graticule" class="btn-tactical active">LAT/LON</button>
+          <button id="toggle-graticule" class="btn-tactical active">GRID°</button>
         </div>
       </section>
     </div>
