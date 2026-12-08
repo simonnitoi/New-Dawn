@@ -6,32 +6,48 @@
  */
 
 import { TOTAL_HEXES } from '../core/constants.js';
+import { LabelLayoutEngine, buildLabelVariants } from './labelLayout.js';
+
+function cloneLabels(list) {
+  return list.map((l) => ({ x: l.x, y: l.y, a: l.a, w: l.w, h: l.h, t: l.t.slice() }));
+}
 
 export class PoliticalState {
   constructor(world, meta) {
     this.world = world;
-    this.countries = meta.countries.map((c) => ({
-      id: c.id,
-      iso: c.iso,
-      name: c.n,
-      region: c.rg,
-      color: c.c,          // [r, g, b]
-      capitalHex: c.ch,
-      capitalName: c.cn,
-      capitalDistrictId: c.cd,
-      initialPop: c.p,
-      gdpEst: c.gdp,
-      labelX: c.lx,
-      labelY: c.ly,
-      labelAngle: c.la || 0,
-      labelW: c.lw || 4,
-      labelH: c.lh || 1,
-      // Live mutable aggregates
-      hexCount: 0,
-      controlledHexCount: 0,
-      districtCount: 0,
-      population: 0,
-    }));
+    this.labelEngine = new LabelLayoutEngine();
+    this.dirtyLabelCountries = new Set();
+
+    this.countries = meta.countries.map((c) => {
+      const initLabels = Array.isArray(c.lb) && c.lb.length > 0
+        ? c.lb.map((l) => ({ x: l.x, y: l.y, a: l.a || 0, w: l.w || 4, h: l.h || 1, t: l.t || [c.n.toUpperCase()] }))
+        : [{ x: c.lx, y: c.ly, a: c.la || 0, w: c.lw || 4, h: c.lh || 1, t: [c.n.toUpperCase()] }];
+      return {
+        id: c.id,
+        iso: c.iso,
+        name: c.n,
+        region: c.rg,
+        color: c.c,          // [r, g, b]
+        capitalHex: c.ch,
+        capitalName: c.cn,
+        capitalDistrictId: c.cd,
+        initialPop: c.p,
+        gdpEst: c.gdp,
+        labelX: initLabels[0].x,
+        labelY: initLabels[0].y,
+        labelAngle: initLabels[0].a,
+        labelW: initLabels[0].w,
+        labelH: initLabels[0].h,
+        labels: cloneLabels(initLabels),
+        initialLabels: cloneLabels(initLabels),
+        labelVariants: buildLabelVariants(c.n, c.iso),
+        // Live mutable aggregates
+        hexCount: 0,
+        controlledHexCount: 0,
+        districtCount: 0,
+        population: 0,
+      };
+    });
 
     this.countryById = new Map();
     for (const c of this.countries) this.countryById.set(c.id, c);
@@ -94,9 +110,28 @@ export class PoliticalState {
     for (const d of this.districts) {
       d.ownerId = d.initialOwnerId;
     }
+    for (const c of this.countries) {
+      c.labels = cloneLabels(c.initialLabels);
+      const p = c.labels[0];
+      c.labelX = p ? p.x : 0;
+      c.labelY = p ? p.y : 0;
+      c.labelAngle = p ? p.a : 0;
+      c.labelW = p ? p.w : 0;
+      c.labelH = p ? p.h : 0;
+    }
+    this.dirtyLabelCountries.clear();
+    this.labelsResetFlag = true;
     this.recomputeTotals();
     this.dirty = true;
     this.changeCount++;
+  }
+
+  /** Recompute fitted labels for all countries whose controlled territory changed. */
+  flushDirtyLabels() {
+    if (this.dirtyLabelCountries.size === 0) return [];
+    const ids = new Set(this.dirtyLabelCountries);
+    this.dirtyLabelCountries.clear();
+    return this.labelEngine.recomputeForCountries(ids, this);
   }
 
   /** Change legal ownership & control of a single land hex. Rejects water hexes. */
@@ -117,6 +152,9 @@ export class PoliticalState {
     this._adjustCountryDelta(newCountryId, 1, 1, pop);
 
     this._syncDistrictOwner(this.world.districtId[idx]);
+    if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
+    if (prevOwner > 0) this.dirtyLabelCountries.add(prevOwner);
+    this.dirtyLabelCountries.add(newCountryId);
     this.dirty = true;
     this.changeCount++;
     return true;
@@ -135,6 +173,8 @@ export class PoliticalState {
     this.controllerId[idx] = newCountryId;
     this._adjustCountryDelta(newCountryId, 0, 1, 0);
 
+    if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
+    this.dirtyLabelCountries.add(newCountryId);
     this.dirty = true;
     this.changeCount++;
     return true;
@@ -149,13 +189,18 @@ export class PoliticalState {
     for (let k = 0; k < dist.hexes.length; k++) {
       const idx = dist.hexes[k];
       if (this.world.terrain[idx] < 2) continue;
-      if (this.ownerId[idx] !== newCountryId || this.controllerId[idx] !== newCountryId) {
+      const prevOwner = this.ownerId[idx];
+      const prevCtrl = this.controllerId[idx];
+      if (prevOwner !== newCountryId || prevCtrl !== newCountryId) {
+        if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
+        if (prevOwner > 0) this.dirtyLabelCountries.add(prevOwner);
         this.ownerId[idx] = newCountryId;
         this.controllerId[idx] = newCountryId;
         changed = true;
       }
     }
     if (changed) {
+      this.dirtyLabelCountries.add(newCountryId);
       dist.ownerId = newCountryId;
       this.recomputeTotals();
       this.dirty = true;
@@ -173,12 +218,15 @@ export class PoliticalState {
     for (let k = 0; k < dist.hexes.length; k++) {
       const idx = dist.hexes[k];
       if (this.world.terrain[idx] < 2) continue;
-      if (this.controllerId[idx] !== newCountryId) {
+      const prevCtrl = this.controllerId[idx];
+      if (prevCtrl !== newCountryId) {
+        if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
         this.controllerId[idx] = newCountryId;
         changed = true;
       }
     }
     if (changed) {
+      this.dirtyLabelCountries.add(newCountryId);
       this.recomputeTotals();
       this.dirty = true;
       this.changeCount++;

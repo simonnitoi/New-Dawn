@@ -49,28 +49,57 @@ export class TacticalOverlay {
   }
 
   setPolitical(political) {
+    this._political = political;
     const ctx = this.ctx;
     ctx.save();
     ctx.font = '700 10px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
 
-    // Precompute each country's exact HOI4-style inscribed map-space font height (in hex units!)
-    // so every name fits strictly inside its country's rotated borders and never bleeds into neighbors.
-    this.countries = political.countries.map((c) => {
-      const upper = c.name.toUpperCase();
-      const wAt10 = Math.max(10, ctx.measureText(upper).width);
-      const aspect = wAt10 / 10.0;
-      // Fit strictly inside the precomputed inscribed rotated box (labelW x labelH in hexes)
-      const worldFontH = Math.min(c.labelW / aspect, c.labelH);
-      return {
-        ref: c,
-        upper,
-        worldFontH,
-        aspect,
-        angle: c.labelAngle || 0,
-      };
-    });
-    // Sort larger nations first for deterministic priority
-    this.countries.sort((a, b) => b.worldFontH - a.worldFontH);
+    // Measure exact canvas aspect ratios for each country's 1-line & 2-line label variants
+    // so LabelLayoutEngine and TacticalOverlay match pixel-for-pixel!
+    for (const c of political.countries) {
+      if (c.labelVariants) {
+        for (const v of c.labelVariants) {
+          let maxW = 10;
+          for (const line of v.lines) maxW = Math.max(maxW, ctx.measureText(line).width);
+          v.aspect = maxW / 10.0;
+        }
+      }
+    }
+    ctx.restore();
+    this.syncCountryLabels();
+  }
+
+  /** Build flat render list from all countries' multi-component labels (mainland + islands + exclaves). */
+  syncCountryLabels() {
+    if (!this._political) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = '700 10px "Bahnschrift", "Segoe UI", system-ui, sans-serif';
+
+    const entries = [];
+    for (const c of this._political.countries) {
+      if (!c.labels || c.labels.length === 0) continue;
+      for (let i = 0; i < c.labels.length; i++) {
+        const lb = c.labels[i];
+        if (!lb || lb.h <= 0.05 || lb.w <= 0.05) continue;
+        const lines = lb.t && lb.t.length > 0 ? lb.t : [c.name.toUpperCase()];
+        let maxW10 = 10;
+        for (const line of lines) maxW10 = Math.max(maxW10, ctx.measureText(line).width);
+        const aspect = maxW10 / 10.0;
+        const worldFontH = Math.min(lb.w / aspect, lb.h);
+        entries.push({
+          ref: c,
+          x: lb.x,
+          y: lb.y,
+          angle: lb.a || 0,
+          lines,
+          aspect,
+          worldFontH,
+        });
+      }
+    }
+    entries.sort((a, b) => b.worldFontH - a.worldFontH);
+    this.countries = entries;
     ctx.restore();
   }
 
@@ -164,27 +193,32 @@ export class TacticalOverlay {
     for (let i = 0; i < this.countries.length; i++) {
       const entry = this.countries[i];
       const c = entry.ref;
-      if (c.hexCount === 0) continue;
+      if (c.controlledHexCount === 0 || entry.worldFontH <= 0.05) continue;
 
       const isFocused = focusedCountryId > 0 && c.id === focusedCountryId;
       const alpha = focusedCountryId > 0
         ? (isFocused ? Math.min(1.0, baseAlpha * 1.15) : baseAlpha * 0.22)
         : baseAlpha;
 
-      // Exact painted-on-map size strictly fitted inside the country's inscribed rotated box
-      const fontSize = entry.worldFontH * zoom;
-      if (fontSize < 6.0) continue;
+      // Exact painted-on-map size strictly fitted inside the component's rotated box
+      // Lower visibility cutoff (4.2px) ensures cramped nations (Netherlands, Balkans) remain legible!
+      const rawFontSize = entry.worldFontH * zoom;
+      if (rawFontSize < 4.2) continue;
+      const fontSize = Math.max(6.8, rawFontSize);
 
+      const nLines = entry.lines.length;
+      const lineStep = fontSize * 1.08;
       const textW = fontSize * entry.aspect;
+      const textH = nLines === 2 ? fontSize * 2.08 : fontSize;
       const ca = Math.abs(Math.cos(entry.angle));
       const sa = Math.abs(Math.sin(entry.angle));
-      const aabbHalfW = (textW * ca + fontSize * sa) * 0.5 + 3;
-      const aabbHalfH = (textW * sa + fontSize * ca) * 0.5 + 2;
+      const aabbHalfW = (textW * ca + textH * sa) * 0.5 + 3;
+      const aabbHalfH = (textW * sa + textH * ca) * 0.5 + 2;
 
       for (let wrap = minWrap; wrap <= maxWrap; wrap++) {
-        const wx = c.labelX + wrap * WORLD_W;
+        const wx = entry.x + wrap * WORLD_W;
         const sx = this.cssWidth * 0.5 + (wx - camera.x) * zoom;
-        const sy = this.cssHeight * 0.5 + (c.labelY - camera.y) * zoom;
+        const sy = this.cssHeight * 0.5 + (entry.y - camera.y) * zoom;
         if (sx < -aabbHalfW * 2 || sx > this.cssWidth + aabbHalfW * 2 || sy < 36 || sy > this.cssHeight - 24) continue;
 
         placedBoxes.push([sx - aabbHalfW, sy - aabbHalfH, sx + aabbHalfW, sy + aabbHalfH]);
@@ -195,11 +229,20 @@ export class TacticalOverlay {
         ctx.font = `700 ${fontSize.toFixed(1)}px "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
         ctx.lineWidth = Math.max(1.8, Math.min(5.0, fontSize * 0.16));
         ctx.strokeStyle = `rgba(7, 11, 15, ${(0.86 * alpha).toFixed(2)})`;
-        ctx.strokeText(entry.upper, 0, 0);
         ctx.fillStyle = isFocused
           ? `rgba(255, 236, 170, ${(0.98 * alpha).toFixed(2)})`
           : `rgba(234, 240, 244, ${(0.95 * alpha).toFixed(2)})`;
-        ctx.fillText(entry.upper, 0, 0);
+
+        if (nLines === 1) {
+          ctx.strokeText(entry.lines[0], 0, 0);
+          ctx.fillText(entry.lines[0], 0, 0);
+        } else {
+          const y0 = -lineStep * 0.5;
+          ctx.strokeText(entry.lines[0], 0, y0);
+          ctx.fillText(entry.lines[0], 0, y0);
+          ctx.strokeText(entry.lines[1], 0, y0 + lineStep);
+          ctx.fillText(entry.lines[1], 0, y0 + lineStep);
+        }
         ctx.restore();
       }
     }

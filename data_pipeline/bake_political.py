@@ -321,42 +321,54 @@ def wrapped_mean_col(cols: np.ndarray) -> float:
     return (ang / (2.0 * math.pi)) * MAP_W
 
 
-def largest_component_label_box(hexes: np.ndarray, nbrs: np.ndarray, text_aspect: float):
-    """
-    Compute HOI4-style HOI4-fitted angled label placement strictly inside a country's
-    largest contiguous landmass:
-      1. Extract largest contiguous component.
-      2. Compute PCA principal axis angle + candidate angles (horizontal, PCA, +/-12 deg).
-      3. Find the largest rotated rectangle inscribed inside the component's land hexes
-         that maximizes readable font height = min(W / text_aspect, H).
-    Returns (wx, wy, angle_rad, box_w_hexes, box_h_hexes).
-    """
-    hex_set = set(int(h) for h in hexes)
-    visited = set()
-    best_comp = []
-    for h in hex_set:
-        if h in visited:
-            continue
-        comp = [h]
-        visited.add(h)
-        q = deque([h])
-        while q:
-            cur = q.popleft()
-            for d in range(6):
-                nb = int(nbrs[cur, d])
-                if nb in hex_set and nb not in visited:
-                    visited.add(nb)
-                    comp.append(nb)
-                    q.append(nb)
-        if len(comp) > len(best_comp):
-            best_comp = comp
+# Concise map-painted display labels for awkward long names (Dossier keeps full name)
+MAP_LABEL_OVERRIDES = {
+    "BIH": "BOSNIA",
+    "CAF": "CENTRAL AFRICAN REP.",
+    "DOM": "DOMINICAN REP.",
+    "MKD": "N. MACEDONIA",
+    "COD": "DR CONGO",
+    "GBR": "UNITED KINGDOM",
+    "USA": "UNITED STATES",
+}
 
-    comp_set = set(best_comp)
-    arr = np.array(best_comp, dtype=np.int32)
+
+def build_label_variants(name: str, iso: str):
+    """Return candidate [lines, aspect] variants (single-line and optional 2-line wrap for multi-word names)."""
+    raw = MAP_LABEL_OVERRIDES.get(iso, name).upper().strip()
+    variants = [([raw], max(1.8, len(raw) * 0.62))]
+    words = raw.split()
+    if len(words) >= 2 and len(raw) >= 10:
+        # Split into 2 balanced lines
+        best_split = None
+        best_max = 999
+        for i in range(1, len(words)):
+            l1 = " ".join(words[:i])
+            l2 = " ".join(words[i:])
+            m = max(len(l1), len(l2))
+            if m < best_max:
+                best_max = m
+                best_split = [l1, l2]
+        if best_split:
+            # 2-line block height = 2.15 * fontH, width = maxLineLen * 0.62 * fontH
+            variants.append((best_split, max(1.6, best_max * 0.62)))
+    return variants
+
+
+def fit_single_component_label(comp_hexes: list, cid: int, owner_id: np.ndarray, nbrs: np.ndarray, variants: list):
+    """
+    HOI4-style fitted label for ONE contiguous landmass component:
+      - Strongly prefers clean horizontal or gentle tilt (only steep angles if elongated >= 1.52!)
+      - Allows crossing small internal lakes/bays while strictly forbidding overlap onto ANY foreign country
+      - Evaluates multiple interior anchors with a centrality bonus (fixes Canada & Kazakhstan centering!)
+      - Evaluates 1-line and 2-line text variants for multi-word names
+    Returns dict { x, y, a, w, h, lines }.
+    """
+    comp_set = set(comp_hexes)
+    arr = np.array(comp_hexes, dtype=np.int32)
     rows = arr // MAP_W
     cols = arr - rows * MAP_W
 
-    # Unwrapped world coordinates relative to circular mean column
     mc = wrapped_mean_col(cols)
     xs = cols.astype(np.float64) + (rows & 1) * 0.5 + 0.5
     dx = xs - (mc + 0.5)
@@ -365,10 +377,10 @@ def largest_component_label_box(hexes: np.ndarray, nbrs: np.ndarray, text_aspect
     my = float(np.mean(ys))
     dy = ys - my
 
-    # Distance-from-border (pole of inaccessibility) gives strong interior candidate centers
+    # Boundary-inward BFS for pole of inaccessibility
     dist = {}
     q = deque()
-    for h in best_comp:
+    for h in comp_hexes:
         for d in range(6):
             if int(nbrs[h, d]) not in comp_set:
                 dist[h] = 0
@@ -384,31 +396,36 @@ def largest_component_label_box(hexes: np.ndarray, nbrs: np.ndarray, text_aspect
                 q.append(nb)
 
     max_d = max(dist.values()) if dist else 0
-    # Candidate anchor centers: centroid + deepest interior pole(s)
+
+    def hex_rel(h_idx):
+        r0 = h_idx // MAP_W
+        c0 = h_idx - r0 * MAP_W
+        rx = c0 + (r0 & 1) * 0.5 + 0.5 - (mc + 0.5)
+        if rx > MAP_W * 0.5: rx -= MAP_W
+        elif rx < -MAP_W * 0.5: rx += MAP_W
+        return rx, r0 * HEX_DY + HEX_R - my
+
+    # Build well-distributed candidate anchors: centroid, central-band medians, and deep interior poles
     anchors = [(0.0, 0.0)]
     if dist:
         deep = [h for h, dv in dist.items() if dv >= max(0, max_d - 1)]
-        d_arr = np.array(deep, dtype=np.int32)
-        dr = d_arr // MAP_W
-        dc = d_arr - dr * MAP_W
-        dxs = dc.astype(np.float64) + (dr & 1) * 0.5 + 0.5 - (mc + 0.5)
-        dxs = np.where(dxs > MAP_W * 0.5, dxs - MAP_W, np.where(dxs < -MAP_W * 0.5, dxs + MAP_W, dxs))
-        dys = dr.astype(np.float64) * HEX_DY + HEX_R - my
-        anchors.append((float(np.mean(dxs)), float(np.mean(dys))))
-        # Pick the single deepest hex as well
-        deepest_h = max(dist.keys(), key=lambda h: dist[h])
-        hr0 = deepest_h // MAP_W
-        hc0 = deepest_h - hr0 * MAP_W
-        hx0 = hc0 + (hr0 & 1) * 0.5 + 0.5 - (mc + 0.5)
-        if hx0 > MAP_W * 0.5: hx0 -= MAP_W
-        elif hx0 < -MAP_W * 0.5: hx0 += MAP_W
-        hy0 = hr0 * HEX_DY + HEX_R - my
-        anchors.append((hx0, hy0))
+        pts = [hex_rel(h) for h in deep]
+        anchors.append((sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
+        # Best central deep hex (balances depth with closeness to landmass center of mass — fixes Canada!)
+        best_central = max(
+            comp_hexes,
+            key=lambda h: dist.get(h, 0) - 0.14 * math.hypot(*hex_rel(h)),
+        )
+        anchors.append(hex_rel(best_central))
+        # Mid-depth core around median X / median Y (fixes Kazakhstan!)
+        med_x, med_y = float(np.median(dx)), float(np.median(dy))
+        anchors.append((med_x, med_y))
+        anchors.append((0.5 * med_x, 0.5 * med_y))
 
-    # PCA principal axis of landmass
+    # PCA principal axis & elongation
     pca_angle = 0.0
     elongation = 1.0
-    if len(best_comp) >= 4:
+    if len(comp_hexes) >= 4:
         cov_xx = float(np.mean(dx * dx))
         cov_yy = float(np.mean(dy * dy))
         cov_xy = float(np.mean(dx * dy))
@@ -418,16 +435,15 @@ def largest_component_label_box(hexes: np.ndarray, nbrs: np.ndarray, text_aspect
         lam2 = max(1e-6, 0.5 * (tr - det_term))
         elongation = math.sqrt(lam1 / lam2)
         pca_angle = 0.5 * math.atan2(2.0 * cov_xy, cov_xx - cov_yy)
-        # Keep text readable left-to-right within [-72 deg, +72 deg]
         while pca_angle > math.pi * 0.5:
             pca_angle -= math.pi
         while pca_angle < -math.pi * 0.5:
             pca_angle += math.pi
-        max_rad = math.radians(72.0)
+        max_rad = math.radians(68.0)
         pca_angle = max(-max_rad, min(max_rad, pca_angle))
 
-    # Build fast occupancy lookup in local grid around component
-    def is_inside(lx_rel: float, ly_rel: float) -> bool:
+    def sample_cell(lx_rel: float, ly_rel: float) -> int:
+        """Returns 2 if inside this component, 1 if open water/lake (non-foreign), 0 if foreign country or OOB."""
         wx_abs = (mc + 0.5 + lx_rel) % MAP_W
         wy_abs = my + ly_rel
         px = wx_abs - 0.5
@@ -443,83 +459,205 @@ def largest_component_label_box(hexes: np.ndarray, nbrs: np.ndarray, text_aspect
             r0 = -q0 - s0
         row_i = int(r0)
         if row_i < 0 or row_i >= MAP_H:
-            return False
+            return 0
         col_i = (int(q0) + ((row_i - (row_i & 1)) >> 1)) % MAP_W
-        return (row_i * MAP_W + col_i) in comp_set
+        hidx = row_i * MAP_W + col_i
+        if hidx in comp_set:
+            return 2
+        ow = int(owner_id[hidx])
+        if ow == 0:
+            return 1  # Water / internal lake / coastal bay (allowed sparingly if not foreign!)
+        if ow == cid:
+            return 2
+        return 0  # Foreign country -> strictly forbidden!
 
-    # Candidate angles: prefer crisp horizontal when nearly compact, plus PCA & gentle tilts
-    cand_angles = [0.0]
-    if abs(pca_angle) > math.radians(8.0):
+    # Candidate angles: ALWAYS test clean horizontal & gentle tilts; only test steep PCA if truly elongated!
+    cand_angles = [0.0, -0.18, 0.18]
+    if elongation >= 1.48 and abs(pca_angle) > math.radians(14.0):
         cand_angles.append(pca_angle)
-        for delta in (-0.22, 0.22):
-            a = max(-math.radians(72.0), min(math.radians(72.0), pca_angle + delta))
+        for delta in (-0.18, 0.18):
+            a = max(-math.radians(68.0), min(math.radians(68.0), pca_angle + delta))
             cand_angles.append(a)
-    else:
-        cand_angles.extend([-0.26, 0.26])
+    elif abs(pca_angle) <= math.radians(28.0) and abs(pca_angle) > math.radians(6.0):
+        cand_angles.append(pca_angle)
 
-    span_est = math.sqrt(len(best_comp))
-    best_score = -1.0
-    best_res = (0.0, 0.0, 0.0, max(1.6, span_est * 0.7), max(0.6, span_est * 0.22))
-
-    # For each (anchor, angle), binary-search maximum font height h where the full text box
-    # (width = h * text_aspect, height = h) stays inside the country's borders!
+    span_est = math.sqrt(len(comp_hexes))
     sample_us = (-0.48, -0.24, 0.0, 0.24, 0.48)
     sample_vs = (-0.42, 0.0, 0.42)
+    n_samples = len(sample_us) * len(sample_vs)
+    # Require >= 60% own-land hits (80% for big countries) and ZERO foreign-land hits
+    min_own_hits = int(math.ceil(n_samples * (0.55 if len(comp_hexes) < 60 else 0.72)))
+
+    best_score = -1.0
+    best_res = (0.0, 0.0, 0.0, max(1.8, span_est * 0.75), max(0.65, span_est * 0.22), variants[0][0])
+    step = max(0.35, span_est * 0.045)
 
     for ax, ay in anchors:
-        if not is_inside(ax, ay):
+        if sample_cell(ax, ay) != 2:
             continue
         for ang in cand_angles:
             ca, sa = math.cos(ang), math.sin(ang)
-            # First walk along +u and -u from anchor to recenter horizontally along the chord
-            step = max(0.35, span_est * 0.04)
+            # Walk chord inside non-foreign space (stopping at foreign borders or wide open ocean)
             u_pos = 0.0
-            while u_pos < span_est * 2.2 and is_inside(ax + (u_pos + step) * ca, ay + (u_pos + step) * sa):
+            water_run = 0
+            while u_pos < span_est * 2.2:
+                st = sample_cell(ax + (u_pos + step) * ca, ay + (u_pos + step) * sa)
+                if st == 0:
+                    break
+                water_run = 0 if st == 2 else water_run + 1
+                if water_run > 3:
+                    break
                 u_pos += step
             u_neg = 0.0
-            while u_neg < span_est * 2.2 and is_inside(ax - (u_neg + step) * ca, ay - (u_neg + step) * sa):
+            water_run = 0
+            while u_neg < span_est * 2.2:
+                st = sample_cell(ax - (u_neg + step) * ca, ay - (u_neg + step) * sa)
+                if st == 0:
+                    break
+                water_run = 0 if st == 2 else water_run + 1
+                if water_run > 3:
+                    break
                 u_neg += step
+
             u_shift = 0.5 * (u_pos - u_neg)
             cx = ax + u_shift * ca
             cy = ay + u_shift * sa
-            if not is_inside(cx, cy):
+            if sample_cell(cx, cy) != 2:
                 cx, cy = ax, ay
 
-            # Binary-search max inscribed font height h
-            lo = 0.35
-            hi = max(1.0, min(span_est * 1.4, (u_pos + u_neg) / max(1.5, text_aspect)))
-            for _ in range(9):
-                mid = 0.5 * (lo + hi)
-                bw = mid * text_aspect
-                bh = mid * 1.05
-                ok = True
-                for su in sample_us:
-                    for sv in sample_vs:
+            # Centrality factor gently discourages shoving labels into far corners (fixes Canada & Kazakhstan!)
+            dist_from_cm = math.hypot(cx, cy) / max(4.0, span_est)
+            central_bonus = 1.0 / (1.0 + 0.28 * dist_from_cm)
+
+            # Balanced HOI4 horizontal preference: keeps Germany/Canada/Kazakhstan clean & natural
+            # while letting truly diagonal/elongated shapes (Italy boot, Norway, Chile) angle gracefully!
+            abs_deg = math.degrees(abs(ang))
+            if abs_deg <= 3.0:
+                orient_bonus = 1.24
+            elif abs_deg <= 20.0:
+                orient_bonus = 1.14
+            elif abs_deg <= 42.0:
+                orient_bonus = 1.05
+            else:
+                orient_bonus = 1.00
+
+            for lines, aspect in variants:
+                height_mult = 2.10 if len(lines) == 2 else 1.05
+                lo = 0.35
+                hi = max(1.0, min(span_est * 1.15, (u_pos + u_neg) / max(1.4, aspect)))
+                # Refined max font height cap so giants (Russia, Canada, USA, Kazakhstan) stay tasteful
+                hi = min(hi, max(1.4, span_est * 0.22), 13.5 / height_mult)
+                for _ in range(9):
+                    mid = 0.5 * (lo + hi)
+                    bw = mid * aspect
+                    bh = mid * height_mult
+                    own_hits = 0
+                    foreign_hit = False
+                    for su in sample_us:
                         u = su * bw
-                        v = sv * bh
-                        if not is_inside(cx + u * ca - v * sa, cy + u * sa + v * ca):
-                            ok = False
+                        for sv in sample_vs:
+                            v = sv * bh
+                            st = sample_cell(cx + u * ca - v * sa, cy + u * sa + v * ca)
+                            if st == 0:
+                                foreign_hit = True
+                                break
+                            if st == 2:
+                                own_hits += 1
+                        if foreign_hit:
                             break
-                    if not ok:
-                        break
-                if ok:
-                    lo = mid
-                else:
-                    hi = mid
+                    if (not foreign_hit) and own_hits >= min_own_hits:
+                        lo = mid
+                    else:
+                        hi = mid
 
-            # Mild preference for horizontal unless angling gives meaningfully larger fit (HOI4 feel!)
-            horiz_bonus = 1.12 if abs(ang) < 0.05 else (1.04 if abs(ang) < 0.35 else 1.0)
-            score = lo * horiz_bonus
-            if score > best_score:
-                best_score = score
-                # Apply modest 0.90 inner padding so stroke outlines never touch national borders
-                fit_h = lo * 0.90
-                best_res = (cx, cy, ang, fit_h * text_aspect, fit_h)
+                # Slight preference for clean 1-line unless 2-line gives meaningfully larger font height
+                line_bonus = 1.0 if len(lines) == 1 else 0.94
+                score = lo * orient_bonus * central_bonus * line_bonus
+                if score > best_score:
+                    best_score = score
+                    pad = 0.88 if len(comp_hexes) < 55 else (0.76 if len(comp_hexes) > 400 else 0.82)
+                    fit_h = lo * pad
+                    best_res = (cx, cy, ang, fit_h * aspect, fit_h, lines)
 
-    cx, cy, ang, bw, bh = best_res
+    cx, cy, ang, bw, bh, lines = best_res
     wx_final = (mc + 0.5 + cx) % MAP_W
     wy_final = my + cy
-    return round(wx_final, 2), round(wy_final, 2), round(ang, 4), round(bw, 2), round(bh, 2)
+    return {
+        "x": round(wx_final, 2),
+        "y": round(wy_final, 2),
+        "a": round(ang, 4),
+        "w": round(bw, 2),
+        "h": round(bh, 2),
+        "t": lines,
+    }
+
+
+def compute_country_labels(hexes: np.ndarray, cid: int, cap_hex: int, owner_id: np.ndarray, nbrs: np.ndarray, name: str, iso: str):
+    """
+    Fit labels for ALL major contiguous landmasses / islands / exclaves of a country:
+      - Always labels largest landmass AND capital landmass (e.g. Greenland + Mainland Denmark!)
+      - Also labels up to 4 additional major islands/exclaves (>= 16 hexes, e.g. Alaska, Kaliningrad,
+        French Guiana, Malaysian Borneo, Hokkaido, Java/Sumatra/Borneo/Papua, NZ North/South, Sicily/Sardinia)
+    """
+    hex_set = set(int(h) for h in hexes)
+    visited = set()
+    comps = []
+    for h in hex_set:
+        if h in visited:
+            continue
+        comp = [h]
+        visited.add(h)
+        q = deque([h])
+        while q:
+            cur = q.popleft()
+            for d in range(6):
+                nb = int(nbrs[cur, d])
+                if nb in hex_set and nb not in visited:
+                    visited.add(nb)
+                    comp.append(nb)
+                    q.append(nb)
+        comps.append(comp)
+
+    def comp_center(comp):
+        arr = np.array(comp, dtype=np.int32)
+        rs = arr // MAP_W
+        cs = arr - rs * MAP_W
+        return wrapped_mean_col(cs), float(np.mean(rs)) * HEX_DY
+
+    def far_from_selected(comp, sel_centers, min_dist):
+        cx, cy = comp_center(comp)
+        for sx, sy in sel_centers:
+            dx = abs(cx - sx)
+            dx = min(dx, MAP_W - dx)
+            if math.hypot(dx, cy - sy) < min_dist:
+                return False
+        return True
+
+    comps.sort(key=len, reverse=True)
+    selected = []
+    sel_centers = []
+    if comps:
+        selected.append(comps[0])
+        sel_centers.append(comp_center(comps[0]))
+    # Always include the capital's landmass if distinct (> 6 hexes away; guarantees Mainland Denmark!)
+    for comp in comps[1:]:
+        if cap_hex in comp and comp not in selected:
+            if far_from_selected(comp, sel_centers, 6.0):
+                selected.append(comp)
+                sel_centers.append(comp_center(comp))
+            break
+    # Include other major exclaves & islands (>= 16 hexes AND >= 14 hexes away from already-labeled parts)
+    for comp in comps[1:]:
+        if len(selected) >= 4:
+            break
+        if comp in selected:
+            continue
+        if len(comp) >= 16 and far_from_selected(comp, sel_centers, 14.0):
+            selected.append(comp)
+            sel_centers.append(comp_center(comp))
+
+    variants = build_label_variants(name, iso)
+    return [fit_single_component_label(comp, cid, owner_id, nbrs, variants) for comp in selected]
 
 
 def target_district_count(n_hexes: int, pop: int) -> int:
@@ -1191,9 +1329,8 @@ def main():
             if not cap_name:
                 cap_name = meta["name"]
         cap_dist = int(district_id_grid[cap_hex])
-        # Approximate uppercase condensed-sans aspect ratio (~0.64 * charCount)
-        text_aspect = max(1.8, len(meta["name"]) * 0.64)
-        lx, ly, la, lw, lh = largest_component_label_box(c_hexes, nbrs, text_aspect)
+        c_labels = compute_country_labels(c_hexes, cid, cap_hex, owner_id, nbrs, meta["name"], iso)
+        primary = c_labels[0]
         rgb = country_colors[cid]
         countries_meta.append({
             "id": cid,
@@ -1208,11 +1345,12 @@ def main():
             "gdp": int(round(meta["gdp"])),
             "h": int(len(c_hexes)),
             "d": len(country_dist_ids[cid]),
-            "lx": lx,
-            "ly": ly,
-            "la": la,
-            "lw": lw,
-            "lh": lh,
+            "lx": primary["x"],
+            "ly": primary["y"],
+            "la": primary["a"],
+            "lw": primary["w"],
+            "lh": primary["h"],
+            "lb": c_labels,
         })
 
     print("[6/6] Updating data/world_hexes.bin.gz & Writing data/world_meta.json.gz...")

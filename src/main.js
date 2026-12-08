@@ -205,6 +205,7 @@ async function bootstrap() {
     setTimeout(() => overlayEl.remove(), 300);
 
     let lastTs = performance.now();
+    let lastLabelSyncTs = 0;
     let fpsAccum = 0;
     let fpsFrames = 0;
     let smoothFps = 60;
@@ -216,6 +217,14 @@ async function bootstrap() {
       camera.update(dt);
       if (political.dirty) {
         renderer.uploadPoliticalState(political);
+      }
+      if (political.labelsResetFlag) {
+        political.labelsResetFlag = false;
+        overlay.syncCountryLabels();
+      } else if (political.dirtyLabelCountries.size > 0 && (!isPainting || (ts - lastLabelSyncTs) >= 90)) {
+        const updated = political.flushDirtyLabels();
+        if (updated.length > 0) overlay.syncCountryLabels(updated);
+        lastLabelSyncTs = ts;
       }
       renderer.render(camera, ts * 0.001);
       overlay.render(camera, renderer.mapMode, renderer.focusedCountry);

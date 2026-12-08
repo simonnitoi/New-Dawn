@@ -75,10 +75,29 @@ for (const idx of targetDist.hexes) {
   assert.equal(world.districtId[idx], targetDist.id); // Fixed district never changes!
 }
 
-// 5. Reset restores exact initial borders
+// 5. Dynamic country label refitting when territory grows or shrinks
+const aut = pol.countries.find((c) => c.iso === 'AUT');
+const deu = pol.countries.find((c) => c.iso === 'DEU');
+const bav = pol.districts.find((d) => d.name === 'Bavaria');
+assert.ok(aut && deu && bav);
+const autInitW = aut.labelW;
+const autInitX = aut.labelX;
+const deuInitY = deu.labelY;
+
+pol.occupyDistrict(bav.id, aut.id);
+assert.ok(pol.dirtyLabelCountries.has(aut.id) && pol.dirtyLabelCountries.has(deu.id));
+const updatedLabels = pol.flushDirtyLabels();
+assert.ok(updatedLabels.length >= 2);
+assert.ok(aut.labelW > autInitW * 1.15, `Expected AUT label to grow after taking Bavaria: ${autInitW} -> ${aut.labelW}`);
+assert.ok(aut.labelX < autInitX, `Expected AUT label to shift west toward Bavaria: ${autInitX} -> ${aut.labelX}`);
+assert.ok(deu.labelY < deuInitY, `Expected DEU label to shift north after losing Bavaria: ${deuInitY} -> ${deu.labelY}`);
+
+// 6. Reset restores exact initial borders & initial labels
 pol.resetBorders();
 assert.equal(pol.ownerId[firstLand], origOwner);
 assert.equal(pol.controllerId[firstLand], origOwner);
 assert.equal(targetDist.ownerId, targetDist.initialOwnerId);
+assert.equal(aut.labelW, autInitW);
+assert.equal(aut.labelX, autInitX);
 
 console.log(`[PASS] politicalState tests passed (${pol.countries.length} countries, ${pol.districts.length} districts, ${landHexes} land, ${waterHexes} water)`);
