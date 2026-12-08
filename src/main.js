@@ -74,7 +74,7 @@ async function bootstrap() {
     });
 
     viewport.addEventListener('mousedown', (e) => {
-      // Right-click: toggle Country Focus spotlight (highlights entire controlling country & fades others)
+      // Right-click: toggle Country Focus spotlight AND clear left-click hex/district selector
       if (e.button === 2) {
         const hit = camera.screenToHex(e.clientX, e.clientY);
         if (hit.idx >= 0) {
@@ -87,6 +87,7 @@ async function bootstrap() {
         } else {
           renderer.focusedCountry = 0;
         }
+        hud.clearSelection();
         return;
       }
 
@@ -161,10 +162,14 @@ async function bootstrap() {
         const hit = camera.screenToHex(e.clientX, e.clientY);
         if (hit.idx >= 0) {
           renderer.selectedHex = { col: hit.col, row: hit.row };
+          // If a country is currently right-click highlighted, left-clicking another country switches the highlight to it
+          const ctrlId = political.controllerId[hit.idx];
+          if (renderer.focusedCountry > 0 && ctrlId > 0) {
+            renderer.focusedCountry = ctrlId;
+          }
           hud.inspectHex(hit);
         } else {
-          renderer.selectedHex = { col: -1, row: -1 };
-          hud.inspectHex(null);
+          hud.clearSelection();
         }
       }
     });
@@ -185,9 +190,8 @@ async function bootstrap() {
       else if (e.key === '5') hud.setMapMode(MAP_MODE.ELEVATION);
       else if (e.key === 'Escape') {
         hud.setBrushMode('inspect');
-        renderer.selectedHex = { col: -1, row: -1 };
         renderer.focusedCountry = 0;
-        hud.inspectHex(null);
+        hud.clearSelection();
       }
     });
 

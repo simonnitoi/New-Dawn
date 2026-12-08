@@ -51,17 +51,15 @@
       </div>
     </section>
 
-    <aside id="hex-dossier" class="panel">
+    <aside id="hex-dossier" class="panel hidden">
       <div class="panel-header">
         <span class="panel-title">REGION &amp; TILE DOSSIER</span>
-        <span class="panel-subtitle" id="dossier-coord">NO SELECTION</span>
-      </div>
-      <div id="dossier-body">
-        <div class="dossier-empty">
-          Click any land hex to inspect its Country, Fixed District, terrain, and 2025 population.<br><br>
-          Keys 1–5 switch map modes · Drag / WASD to pan · Scroll to zoom · Use Border Sandbox to test changeable land borders &amp; occupation hatching.
+        <div class="dossier-header-right">
+          <span class="panel-subtitle" id="dossier-coord">NO SELECTION</span>
+          <button id="btn-close-dossier" class="btn-close" title="Deselect &amp; Close (Esc)">&times;</button>
         </div>
       </div>
+      <div id="dossier-body"></div>
     </aside>
 
     <div id="cursor-pill" class="panel">MOVE CURSOR OVER MAP</div>

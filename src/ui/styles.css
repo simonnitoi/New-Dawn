@@ -190,6 +190,39 @@ html, body {
   border-left: 3px solid var(--amber);
 }
 
+#hex-dossier.hidden {
+  display: none;
+}
+
+.dossier-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-close {
+  appearance: none;
+  background: rgba(24, 31, 38, 0.9);
+  border: 1px solid var(--border-dim);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.btn-close:hover {
+  background: rgba(184, 58, 50, 0.25);
+  border-color: #df6960;
+  color: #ffd4d0;
+}
+
 .country-card {
   display: flex;
   align-items: center;

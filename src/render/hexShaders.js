@@ -262,7 +262,6 @@ void main() {
   float riverBank = 0.0;
   float countryBorder = 0.0;
   float countryInnerBand = 0.0;
-  float frontlineBorder = 0.0;
   float districtBorder = 0.0;
   float selDistrictEdge = 0.0;
   float selCountryEdge = 0.0;
@@ -310,31 +309,18 @@ void main() {
     // Political & District edges between land hexes
     if (isLand && inBounds && nLand) {
       uvec4 npol = fetchPolitical(nc, nr);
-      uint nOwner = npol.r;
       uint nCtrl = npol.g;
       uint nDist = npol.b;
 
       bool ctrlDiff = (ctrlId != nCtrl);
       bool distDiff = (distId != nDist);
-      bool nOccupied = (nOwner > 0u) && (nCtrl > 0u) && (nOwner != nCtrl);
 
-      // Active red frontline ONLY between an occupied hex and the country whose land is being occupied
-      bool isFront = ctrlDiff && (
-        (isOccupied && (nCtrl == ownerId)) ||
-        (nOccupied && (ctrlId == nOwner))
-      );
-
-      // Black border separates differing controllers (no black border between occupier & its occupied zone!)
-      if (ctrlDiff && !isFront) {
+      // Black border separates differing controllers (no black border between occupier & its occupied zone; stays black always!)
+      if (ctrlDiff) {
         float cW = clamp(pxWorld * 1.85, 0.045, 0.22);
         countryBorder = max(countryBorder, 1.0 - smoothstep(cW * 0.30, cW, eDist));
         float bandW = clamp(pxWorld * 6.5, 0.22, 0.48);
         countryInnerBand = max(countryInnerBand, 1.0 - smoothstep(0.0, bandW, eDist));
-      }
-
-      if (isFront) {
-        float fW = clamp(pxWorld * 2.45, 0.065, 0.28);
-        frontlineBorder = max(frontlineBorder, 1.0 - smoothstep(fW * 0.25, fW, eDist));
       }
 
       if (distDiff && !ctrlDiff) {
@@ -515,17 +501,11 @@ void main() {
     }
   }
 
-  // Country Borders (crisp dark-ink + subtle pale edge sheen)
+  // Country Borders (always clean dark-ink black across differing controllers)
   if (countryBorder > 0.01) {
     float bAlpha = (uMapMode <= 1) ? 0.88 : 0.42;
     vec3 bCol = (uMapMode == 3) ? vec3(0.75, 0.78, 0.82) : vec3(0.05, 0.07, 0.09);
     color = mix(color, bCol, countryBorder * bAlpha);
-  }
-
-  // Active Wartime Frontline (occupied hex touching different controller)
-  if (frontlineBorder > 0.01) {
-    float pulse = 0.82 + 0.18 * sin(uTime * 5.0);
-    color = mix(color, vec3(0.92, 0.24, 0.18), frontlineBorder * 0.94 * pulse);
   }
 
   // Crisp Coastline ink

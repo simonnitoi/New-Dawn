@@ -68,12 +68,17 @@ export class Step2HUD {
     this.elGlobalStats = document.getElementById('global-stats');
     this.elFps = document.getElementById('fps-readout');
     this.elCursor = document.getElementById('cursor-pill');
+    this.elDossierPanel = document.getElementById('hex-dossier');
     this.elDossier = document.getElementById('dossier-body');
     this.elDossierCoord = document.getElementById('dossier-coord');
     this.elLegend = document.getElementById('legend-body');
     this.elLegendTitle = document.getElementById('legend-title');
     this.elBrushStatus = document.getElementById('brush-status');
     this.elBrushSelect = document.getElementById('brush-country');
+
+    document.getElementById('btn-close-dossier').addEventListener('click', () => {
+      this.clearSelection();
+    });
 
     this._initGlobalSummary();
     this._initTheaterBar();
@@ -231,8 +236,8 @@ export class Step2HUD {
         `<div class="legend-grid">` +
         `<div class="legend-item"><span class="legend-dot" style="background:#44668a"></span><span>Sovereign Border</span></div>` +
         `<div class="legend-item"><span class="legend-dot" style="background:repeating-linear-gradient(45deg,#44668a,#44668a 3px,#92483e 3px,#92483e 6px)"></span><span>Occupation Hatch</span></div>` +
-        `<div class="legend-item"><span class="legend-dot" style="background:#eb3d2e"></span><span>Active Frontline</span></div>` +
         `<div class="legend-item"><span class="legend-dot" style="background:#c8a24b"></span><span>Selected District</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#edf2f7"></span><span>Selected Country</span></div>` +
         `</div>`;
     } else if (mode === MAP_MODE.DISTRICTS) {
       this.elLegendTitle.textContent = `FIXED REGIONAL DISTRICTS (${this.political.districts.length})`;
@@ -286,15 +291,22 @@ export class Step2HUD {
     }
   }
 
+  clearSelection() {
+    this.renderer.selectedHex = { col: -1, row: -1 };
+    this.renderer.selectedDistrict = 0;
+    this.renderer.selectedCountry = 0;
+    this.lastInspectedHex = null;
+    this.elDossierPanel.classList.add('hidden');
+  }
+
   inspectHex(hex) {
     this.lastInspectedHex = hex;
     if (!hex || hex.idx < 0) {
-      this.renderer.selectedDistrict = 0;
-      this.renderer.selectedCountry = 0;
-      this.elDossierCoord.textContent = 'NO SELECTION';
-      this.elDossier.innerHTML = `<div class="dossier-empty">Click any land hex to inspect its Country, Fixed District, terrain, and 2025 population.<br><br>Keys 1–5 switch map modes · Use Border Sandbox (top-right) to test changeable borders &amp; wartime occupation hatching.</div>`;
+      this.clearSelection();
       return;
     }
+
+    this.elDossierPanel.classList.remove('hidden');
 
     const idx = hex.idx;
     const tInfo = TERRAIN_INFO[this.world.terrain[idx]];

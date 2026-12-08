@@ -100,7 +100,7 @@ export class TacticalOverlay {
       : [];
 
     const countryBoxes = [];
-    if (this.showCountries && this.countries.length > 0 && mapMode !== MAP_MODE.DISTRICTS) {
+    if (this.showCountries && this.countries.length > 0) {
       this._drawCountryLabels(ctx, camera, mapMode, countryBoxes, focusedCountryId);
     }
 
@@ -151,7 +151,7 @@ export class TacticalOverlay {
     const globalZoomFade = 1.0 - smoothstep(7.5, 14.5, zoom);
     if (globalZoomFade <= 0.02) return;
 
-    const modeAlpha = mapMode === MAP_MODE.POLITICAL ? 0.92 : 0.62;
+    const modeAlpha = (mapMode === MAP_MODE.POLITICAL || mapMode === MAP_MODE.DISTRICTS) ? 0.92 : 0.62;
     const baseAlpha = globalZoomFade * modeAlpha;
     const halfWorldW = (this.cssWidth * 0.5) / zoom;
     const minWrap = Math.floor((camera.x - halfWorldW) / WORLD_W);
