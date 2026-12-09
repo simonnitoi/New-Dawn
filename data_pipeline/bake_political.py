@@ -63,6 +63,7 @@ DEPENDENCY_PARENT = {
     "CYN": "CYP",
     "GMB": "SEN",
     "SAH": "MRT",
+    "PSX": "ISR",
 }
 
 # Explicit target district counts for desolate regions (combined) & key countries
@@ -895,15 +896,21 @@ def main():
             country_iso_grid[idx] = country_iso_grid[best]
 
     # Explicit clean manual border polish:
-    # 1) Connect Geneva (413,112) seamlessly to mainland Switzerland via (414,112)
+    # 1) Keep (414,112) in Switzerland (Geneva) and give (413,112) to France (Auvergne-Rhone-Alpes)
     if is_land[112 * MAP_W + 414]:
         country_iso_grid[112 * MAP_W + 414] = "CHE"
+    if is_land[112 * MAP_W + 413]:
+        country_iso_grid[112 * MAP_W + 413] = "FRA"
     # 2) Give hex (410,100) cleanly to Belgium
     if is_land[100 * MAP_W + 410]:
         country_iso_grid[100 * MAP_W + 410] = "BEL"
+    # 3) Give hexes (558,141) and (559,141) cleanly to Afghanistan (Laghman)
+    for afg_q, afg_r in ((558, 141), (559, 141)):
+        if is_land[afg_r * MAP_W + afg_q]:
+            country_iso_grid[afg_r * MAP_W + afg_q] = "AFG"
 
     # Fold microstates with < 2 hexes (unless iconic strategic states) into neighboring country
-    KEEP_TINY = {"SGP", "LUX", "BHR", "MLT", "BRN", "CYP", "LBN", "KWT", "QAT", "JAM", "TTO", "PSX", "MNE", "DJI"}
+    KEEP_TINY = {"SGP", "LUX", "BHR", "MLT", "BRN", "CYP", "LBN", "KWT", "QAT", "JAM", "TTO", "MNE", "DJI"}
     counts = Counter(country_iso_grid[is_land])
     for iso, cnt in list(counts.items()):
         if cnt < 2 and iso not in KEEP_TINY:
@@ -1047,6 +1054,33 @@ def main():
                 next_did += 1
             continue
 
+        # Special clean 3-district layout for Israel (Northern, Central [annexed Palestine], Southern)
+        if iso == "ISR":
+            psx_mask = np.zeros(TOTAL_HEXES, dtype=bool)
+            for _dn, dmask in dep_subregion_masks.get("ISR", []):
+                psx_mask |= dmask
+            central = np.array([int(h_i) for h_i in c_hexes if psx_mask[h_i]], dtype=np.int32)
+            rem = [int(h_i) for h_i in c_hexes if not psx_mask[h_i]]
+            north = np.array([h_i for h_i in rem if (h_i // MAP_W) <= 154], dtype=np.int32)
+            south = np.array([h_i for h_i in rem if (h_i // MAP_W) > 154], dtype=np.int32)
+            for dname, arr in (("Northern Israel", north), ("Central Israel", central), ("Southern Israel", south)):
+                if len(arr) > 0:
+                    district_id_grid[arr] = next_did
+                    districts_list.append((next_did, dname, cid, arr))
+                    next_did += 1
+            continue
+
+        # Special clean 2-district split for Equatorial Guinea: 2-hex Bioko island vs continental Rio Muni
+        if iso == "GNQ":
+            bioko = np.array([int(h_i) for h_i in c_hexes if (h_i // MAP_W) <= 232], dtype=np.int32)
+            rio_muni = np.array([int(h_i) for h_i in c_hexes if (h_i // MAP_W) > 232], dtype=np.int32)
+            for dname, arr in (("Bioko", bioko), ("Rio Muni", rio_muni)):
+                if len(arr) > 0:
+                    district_id_grid[arr] = next_did
+                    districts_list.append((next_did, dname, cid, arr))
+                    next_did += 1
+            continue
+
         if target_d <= 1 or len(c_hexes) <= 18:
             # Single-district sovereign nation
             district_id_grid[c_hexes] = next_did
@@ -1076,6 +1110,20 @@ def main():
                 for h_i in cab_hexes:
                     local_label[int(h_i)] = raw_next
                 raw_names[raw_next] = "Cabinda"
+                raw_next += 1
+
+        # 1c) Explicitly separate Egypt's Sinai peninsula (east of Suez Canal & Gulf of Suez) as its own district!
+        if iso == "EGY":
+            sinai_hexes = np.array([
+                h_i for h_i in c_hexes
+                if ((h_i // MAP_W) <= 163 and (h_i % MAP_W) >= 473)
+                or ((h_i // MAP_W) in (164, 165) and (h_i % MAP_W) >= 474)
+                or ((h_i // MAP_W) == 166 and (h_i % MAP_W) >= 475)
+            ], dtype=np.int32)
+            if len(sinai_hexes) >= 5:
+                for h_i in sinai_hexes:
+                    local_label[int(h_i)] = raw_next
+                raw_names[raw_next] = "Sinai"
                 raw_next += 1
 
         # 2) Use Natural Earth 50m admin-1 polygons if available for this country
@@ -1171,6 +1219,9 @@ def main():
                                 has_same_country_nbr = True
                         elif owner_id[nb] > 0:
                             touches_foreign = True
+            if raw_names.get(rid) == "Sinai":
+                protected_exclaves.add(rid)
+                continue
             if not has_same_country_nbr and (len(hlist) >= 5 or (len(hlist) >= 2 and touches_foreign)):
                 protected_exclaves.add(rid)
 
@@ -1242,6 +1293,32 @@ def main():
             dname = raw_names.get(rid, f"{c_name} Region")
             dname = dname.replace("State of ", "").replace(" City", "").replace(" Oblast", "").strip() or f"{c_name} Region"
 
+            # Split Turkey's Istanbul district across the Bosphorus into European (East Thrace) & Asian (Istanbul)
+            if iso == "TUR" and dname == "Istanbul":
+                ist_set = set(int(x) for x in arr)
+                ist_vis = set()
+                ist_comps = []
+                for h_i in ist_set:
+                    if h_i in ist_vis:
+                        continue
+                    comp = []
+                    dq = deque([h_i])
+                    ist_vis.add(h_i)
+                    while dq:
+                        cur = dq.popleft()
+                        comp.append(cur)
+                        for d in range(6):
+                            nb = int(nbrs[cur, d])
+                            if nb in ist_set and nb not in ist_vis:
+                                ist_vis.add(nb)
+                                dq.append(nb)
+                    ist_comps.append(np.array(comp, dtype=np.int32))
+                for comp_arr in ist_comps:
+                    mean_col = float(np.mean(comp_arr % MAP_W))
+                    cname = "East Thrace" if mean_col < 463.0 else "Istanbul"
+                    final_country_districts.append((cname, comp_arr))
+                continue
+
             # Explicit curated organic subdivisions (Southern Canada, Greenland)
             if (iso, dname) in ORGANIC_SUBDIVISIONS:
                 final_country_districts.extend(
@@ -1273,16 +1350,32 @@ def main():
             districts_list.append((next_did, dname, cid, arr))
             next_did += 1
 
-    # Explicit single-hex district polish: give Ottawa (231, 115) cleanly to Eastern Ontario
-    ott_idx = 115 * MAP_W + 231
-    eo_pos = next((i for i, item in enumerate(districts_list) if item[1] == "Eastern Ontario"), None)
-    sq_pos = next((i for i, item in enumerate(districts_list) if item[1] == "Southern Quebec"), None)
-    if eo_pos is not None and sq_pos is not None and district_id_grid[ott_idx] == districts_list[sq_pos][0]:
-        eo_did, eo_name, eo_cid, eo_arr = districts_list[eo_pos]
-        sq_did, sq_name, sq_cid, sq_arr = districts_list[sq_pos]
-        district_id_grid[ott_idx] = eo_did
-        districts_list[eo_pos] = (eo_did, eo_name, eo_cid, np.append(eo_arr, ott_idx))
-        districts_list[sq_pos] = (sq_did, sq_name, sq_cid, sq_arr[sq_arr != ott_idx])
+    # Explicit single-hex district polish helper
+    def move_hex_to_district(hex_col: int, hex_row: int, target_dist_name: str):
+        h_idx = hex_row * MAP_W + hex_col
+        cur_did = int(district_id_grid[h_idx])
+        dst_pos = next((i for i, item in enumerate(districts_list) if item[1] == target_dist_name), None)
+        if dst_pos is None:
+            return
+        dst_did, dst_name, dst_cid, dst_arr = districts_list[dst_pos]
+        if cur_did == dst_did:
+            return
+        src_pos = next((i for i, item in enumerate(districts_list) if item[0] == cur_did), None)
+        district_id_grid[h_idx] = dst_did
+        districts_list[dst_pos] = (dst_did, dst_name, dst_cid, np.append(dst_arr, h_idx))
+        if src_pos is not None:
+            src_did, src_name, src_cid, src_arr = districts_list[src_pos]
+            districts_list[src_pos] = (src_did, src_name, src_cid, src_arr[src_arr != h_idx])
+
+    # 1) Give Ottawa (231, 115) cleanly to Eastern Ontario
+    move_hex_to_district(231, 115, "Eastern Ontario")
+    # 2) Give hex (413, 112) cleanly to France's Auvergne-Rhone-Alpes
+    move_hex_to_district(413, 112, "Auvergne-Rhone-Alpes")
+    # 3) Give hexes (558, 141) and (559, 141) cleanly to Afghanistan's Laghman
+    move_hex_to_district(558, 141, "Laghman")
+    move_hex_to_district(559, 141, "Laghman")
+    # 4) Give hex (517, 168) cleanly to Iran's Fars
+    move_hex_to_district(517, 168, "Fars")
 
     print(f"   -> Fixed Regional Districts created: {len(districts_list):,}")
     assert int(np.sum((district_id_grid == 0) & is_land)) == 0, "Unassigned land hex found!"

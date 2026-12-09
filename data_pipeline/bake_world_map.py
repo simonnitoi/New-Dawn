@@ -1001,10 +1001,14 @@ def main():
             continue
         pop_max = int(props.get("pop_max") or props.get("pop_min") or 0)
         is_cap = int(props.get("adm0cap") or 0) == 1
+        col = idx % MAP_W
+        row = idx // MAP_W
+        if name == "Geneva":
+            col, row = 414, 112
         cand_cities.append({
             "name": name,
-            "col": idx % MAP_W,
-            "row": idx // MAP_W,
+            "col": col,
+            "row": row,
             "pop": pop_max,
             "cap": is_cap,
         })
