@@ -22,7 +22,7 @@
       <div class="brand">
         <div class="brand-mark"></div>
         <div class="brand-title">NEW DAWN</div>
-        <div class="brand-tag">CHUNK 1 · STEP 2 // COUNTRIES &amp; DISTRICTS</div>
+        <div class="brand-tag">CHUNK 1 · STEP 2 // COUNTRIES &amp; SPLITTABLE DISTRICTS</div>
       </div>
       <div class="telemetry-strip" id="global-stats"></div>
       <div class="telemetry-strip">
@@ -39,10 +39,13 @@
       </div>
       <div class="tool-grid">
         <button class="btn-tactical active" data-brush="inspect">INSPECT</button>
-        <button class="btn-tactical" data-brush="annex-hex">ANNEX HEX</button>
-        <button class="btn-tactical" data-brush="occupy-hex">OCCUPY HEX</button>
-        <button class="btn-tactical" data-brush="annex-dist">ANNEX DIST</button>
-        <button class="btn-tactical" data-brush="occupy-dist">OCCUPY DIST</button>
+        <button class="btn-tactical" data-brush="annex-hex" title="Paint legal hex ownership (auto-splits/merges slices)">ANNEX HEX</button>
+        <button class="btn-tactical" data-brush="occupy-hex" title="Paint wartime military occupation (preserves slices)">OCCUPY HEX</button>
+        <button class="btn-tactical" data-brush="annex-slice" title="Annex clicked dynamic district slice (auto-merges if you hold a sibling slice)">ANNEX SLICE</button>
+        <button class="btn-tactical" data-brush="occupy-slice" title="Militarily occupy clicked dynamic district slice">OCCUPY SLICE</button>
+        <button id="btn-annex-occupied" class="btn-tactical btn-intel" title="Annex all hexes currently occupied by selected country (splits/merges along frontline)">ANNEX OCC</button>
+        <button class="btn-tactical" data-brush="annex-dist" title="Annex entire fixed parent district (reunifies any split slices)">ANNEX DIST</button>
+        <button class="btn-tactical" data-brush="occupy-dist" title="Militarily occupy entire fixed parent district">OCCUPY DIST</button>
         <button id="btn-reset-borders" class="btn-tactical btn-danger">RESET 2025</button>
       </div>
       <div class="tool-row">

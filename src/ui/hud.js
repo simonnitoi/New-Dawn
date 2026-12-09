@@ -53,7 +53,7 @@ export class Step2HUD {
     this.overlay = overlay;
     this.camera = camera;
 
-    this.brushMode = 'inspect'; // inspect | annex-hex | occupy-hex | annex-dist | occupy-dist
+    this.brushMode = 'inspect'; // inspect | annex-hex | occupy-hex | annex-slice | occupy-slice | annex-dist | occupy-dist
     this.activeBrushCountryId = political.countries[0]?.id || 1;
     this.lastInspectedHex = null;
 
@@ -94,11 +94,22 @@ export class Step2HUD {
       if (this.world.terrain[i] >= 2) land++;
       totalPop += this.world.basePop[i];
     }
+    this._landHexCount = land;
+    this._worldPop = totalPop;
+    this._refreshGlobalSummary();
+  }
+
+  _refreshGlobalSummary() {
+    const sliceCount = this.political.slices.size;
+    const splitCount = this.political.splitDistrictCount;
+    const splitTag = splitCount > 0 ? ` (${splitCount} SPLIT)` : '';
+    const sliceClass = splitCount > 0 ? 'telemetry-item accent' : 'telemetry-item';
     this.elGlobalStats.innerHTML =
       `<span class="telemetry-item">NATIONS <b>${this.political.countries.length}</b></span>` +
       `<span class="telemetry-item">DISTRICTS <b>${this.political.districts.length}</b></span>` +
-      `<span class="telemetry-item">LAND <b>${land.toLocaleString()}</b></span>` +
-      `<span class="telemetry-item accent">WORLD POP <b>${formatPop(totalPop)}</b></span>`;
+      `<span class="${sliceClass}">SLICES <b>${sliceCount}${splitTag}</b></span>` +
+      `<span class="telemetry-item">LAND <b>${this._landHexCount.toLocaleString()}</b></span>` +
+      `<span class="telemetry-item accent">WORLD POP <b>${formatPop(this._worldPop)}</b></span>`;
   }
 
   _initTheaterBar() {
@@ -154,8 +165,19 @@ export class Step2HUD {
       }
     });
 
+    document.getElementById('btn-annex-occupied').addEventListener('click', () => {
+      const annexed = this.political.annexOccupiedBy(this.activeBrushCountryId);
+      if (annexed > 0) {
+        this._refreshGlobalSummary();
+        if (this.renderer.mapMode === MAP_MODE.DISTRICTS) this._renderLegend(MAP_MODE.DISTRICTS);
+        if (this.lastInspectedHex) this.inspectHex(this.lastInspectedHex);
+      }
+    });
+
     document.getElementById('btn-reset-borders').addEventListener('click', () => {
       this.political.resetBorders();
+      this._refreshGlobalSummary();
+      if (this.renderer.mapMode === MAP_MODE.DISTRICTS) this._renderLegend(MAP_MODE.DISTRICTS);
       if (this.lastInspectedHex) this.inspectHex(this.lastInspectedHex);
     });
   }
@@ -175,17 +197,24 @@ export class Step2HUD {
     if (this.world.terrain[idx] < 2) return false; // Strictly land-only borders!
     const cid = this.activeBrushCountryId;
     const did = this.world.districtId[idx];
+    const slice = this.political.getSliceForHex(idx);
     let changed = false;
     if (this.brushMode === 'annex-hex') {
       changed = this.political.setHexOwner(idx, cid);
     } else if (this.brushMode === 'occupy-hex') {
       changed = this.political.setHexController(idx, cid);
+    } else if (this.brushMode === 'annex-slice' && slice) {
+      changed = this.political.transferSlice(slice.key, cid);
+    } else if (this.brushMode === 'occupy-slice' && slice) {
+      changed = this.political.occupySlice(slice.key, cid);
     } else if (this.brushMode === 'annex-dist' && did > 0) {
       changed = this.political.transferDistrict(did, cid);
     } else if (this.brushMode === 'occupy-dist' && did > 0) {
       changed = this.political.occupyDistrict(did, cid);
     }
     if (changed) {
+      this._refreshGlobalSummary();
+      if (this.renderer.mapMode === MAP_MODE.DISTRICTS) this._renderLegend(MAP_MODE.DISTRICTS);
       this.inspectHex(hex);
     }
     return changed;
@@ -236,14 +265,14 @@ export class Step2HUD {
         `<div class="legend-grid">` +
         `<div class="legend-item"><span class="legend-dot" style="background:#44668a"></span><span>Sovereign Border</span></div>` +
         `<div class="legend-item"><span class="legend-dot" style="background:repeating-linear-gradient(45deg,#44668a,#44668a 3px,#92483e 3px,#92483e 6px)"></span><span>Occupation Hatch</span></div>` +
-        `<div class="legend-item"><span class="legend-dot" style="background:#c8a24b"></span><span>Selected District</span></div>` +
-        `<div class="legend-item"><span class="legend-dot" style="background:#edf2f7"></span><span>Selected Country</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#c8a24b"></span><span>Selected Slice</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#7bc7e0"></span><span>Split Sibling</span></div>` +
         `</div>`;
     } else if (mode === MAP_MODE.DISTRICTS) {
-      this.elLegendTitle.textContent = `FIXED REGIONAL DISTRICTS (${this.political.districts.length})`;
+      this.elLegendTitle.textContent = `DISTRICTS (${this.political.districts.length}) · SLICES (${this.political.slices.size})`;
       this.elLegend.innerHTML =
         `<div style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);line-height:1.45">` +
-        `Fixed administrative units holding future economy, industry, and peace-treaty transfers. Click any land tile to outline its District.` +
+        `Fixed parent districts dynamically split per sovereign owner and auto-merge when reunited. Click a land tile to outline its active slice (amber) and split siblings (cyan).` +
         `</div>`;
     } else if (mode === MAP_MODE.TERRAIN) {
       this.elLegendTitle.textContent = 'TERRAIN CLASSIFICATION (14)';
@@ -275,7 +304,8 @@ export class Step2HUD {
     const pInfo = this.political.getHexInfo(hex.idx);
 
     if (pInfo && pInfo.owner) {
-      const distStr = pInfo.district ? ` / <b>${pInfo.district.name}</b>` : '';
+      const distName = pInfo.slice ? pInfo.slice.displayName : (pInfo.district ? pInfo.district.name : '');
+      const distStr = distName ? ` / <b>${distName}</b>` : '';
       const occStr = pInfo.isOccupied ? ` · <b style="color:#eb6a60">OCC: ${pInfo.controller.iso}</b>` : '';
       this.elCursor.innerHTML =
         `<span><b>${pInfo.owner.name}</b>${distStr}${occStr}</span>` +
@@ -294,6 +324,7 @@ export class Step2HUD {
   clearSelection() {
     this.renderer.selectedHex = { col: -1, row: -1 };
     this.renderer.selectedDistrict = 0;
+    this.renderer.selectedSliceOwner = 0;
     this.renderer.selectedCountry = 0;
     this.lastInspectedHex = null;
     this.elDossierPanel.classList.add('hidden');
@@ -319,12 +350,16 @@ export class Step2HUD {
     const pInfo = this.political.getHexInfo(idx);
 
     this.renderer.selectedDistrict = pInfo?.district ? pInfo.district.id : 0;
+    this.renderer.selectedSliceOwner = pInfo?.slice ? pInfo.slice.ownerId : 0;
     this.renderer.selectedCountry = pInfo?.controller ? pInfo.controller.id : 0;
     this.elDossierCoord.textContent = `HEX [${hex.col}, ${hex.row}]`;
 
     let headerHtml = '';
     if (pInfo && pInfo.owner) {
       const c = pInfo.owner;
+      const distSummary = c.splitSliceCount > 0
+        ? `${c.sliceCount} slices (${c.splitSliceCount} split)`
+        : `${c.sliceCount} dists`;
       headerHtml += `
         <div class="country-card">
           <div class="country-left">
@@ -332,20 +367,51 @@ export class Step2HUD {
             <div style="min-width:0">
               <div class="country-name">${c.name} <span style="color:var(--text-muted);font-weight:400;font-size:11px">[${c.iso}]</span></div>
               <div class="country-meta">${c.region} · Cap: ${c.capitalName}</div>
-              <div class="country-meta">Pop ${formatPop(c.population)} · ${c.districtCount} dists · ${c.hexCount.toLocaleString()} hexes</div>
+              <div class="country-meta">Pop ${formatPop(c.population)} · ${distSummary} · ${c.hexCount.toLocaleString()} hexes</div>
             </div>
           </div>
         </div>`;
       if (pInfo.isOccupied && pInfo.controller) {
         headerHtml += `<div class="occupied-banner">OCCUPIED BY ${pInfo.controller.name.toUpperCase()} (${pInfo.controller.iso}) · LEGAL OWNER: ${c.iso}</div>`;
       }
-      if (pInfo.district) {
+      if (pInfo.district && pInfo.slice) {
         const d = pInfo.district;
-        headerHtml += `
-          <div class="district-strip">
-            <div>DISTRICT <b>${d.name}</b></div>
-            <span>${formatPop(d.population)} · ${d.hexCount} hex${d.coastal ? ' · Coast' : ''}</span>
-          </div>`;
+        const s = pInfo.slice;
+        const coastTag = s.hasPort ? ' · Port' : (s.isCoastal ? ' · Coast' : '');
+        const occTag = s.occupiedHexCount > 0 ? ` · ${s.occupiedHexCount} occ` : '';
+        if (s.isFullDistrict) {
+          headerHtml += `
+            <div class="district-strip">
+              <div class="district-strip-top">
+                <div>DISTRICT <b>${d.name}</b></div>
+                <span class="slice-badge">INTACT</span>
+              </div>
+              <div class="district-strip-sub">
+                <span>${formatPop(s.population)} · ${s.hexCount} hexes${coastTag}${occTag}</span>
+              </div>
+            </div>`;
+        } else {
+          const siblings = this.political.getDistrictSlices(d.id);
+          const pct = Math.max(1, Math.round((s.hexCount / d.hexCount) * 100));
+          const otherStr = siblings
+            .filter((sib) => sib.ownerId !== s.ownerId)
+            .map((sib) => {
+              const sc = this.political.countryById.get(sib.ownerId);
+              return `${sc ? sc.iso : sib.ownerId} (${sib.hexCount})`;
+            })
+            .join(', ');
+          headerHtml += `
+            <div class="district-strip split">
+              <div class="district-strip-top">
+                <div>SLICE <b>${s.displayName}</b></div>
+                <span class="slice-badge split">SPLIT · ${siblings.length} OWNERS</span>
+              </div>
+              <div class="district-strip-sub">
+                <span>${formatPop(s.population)} · ${s.hexCount}/${d.hexCount} hex (${pct}%)${coastTag}${occTag}</span>
+              </div>
+              <div class="district-siblings">Parent: ${d.name} (${formatPop(d.population)} · ${d.hexCount} hex) · Also held: ${otherStr}</div>
+            </div>`;
+        }
       }
     }
 

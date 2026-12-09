@@ -60,6 +60,7 @@ export class WebGLHexMap {
       uHoverHex: gl.getUniformLocation(prog, 'uHoverHex'),
       uSelectedHex: gl.getUniformLocation(prog, 'uSelectedHex'),
       uSelectedDistrict: gl.getUniformLocation(prog, 'uSelectedDistrict'),
+      uSelectedSliceOwner: gl.getUniformLocation(prog, 'uSelectedSliceOwner'),
       uSelectedCountry: gl.getUniformLocation(prog, 'uSelectedCountry'),
       uFocusedCountry: gl.getUniformLocation(prog, 'uFocusedCountry'),
       uTime: gl.getUniformLocation(prog, 'uTime'),
@@ -78,6 +79,7 @@ export class WebGLHexMap {
     this.hoverHex = { col: -1, row: -1 };
     this.selectedHex = { col: -1, row: -1 };
     this.selectedDistrict = 0;
+    this.selectedSliceOwner = 0;
     this.selectedCountry = 0;
     this.focusedCountry = 0;
     this.cssWidth = 1;
@@ -204,6 +206,7 @@ export class WebGLHexMap {
     gl.uniform2i(this.uniforms.uHoverHex, this.hoverHex.col, this.hoverHex.row);
     gl.uniform2i(this.uniforms.uSelectedHex, this.selectedHex.col, this.selectedHex.row);
     gl.uniform1i(this.uniforms.uSelectedDistrict, this.selectedDistrict);
+    gl.uniform1i(this.uniforms.uSelectedSliceOwner, this.selectedSliceOwner);
     gl.uniform1i(this.uniforms.uSelectedCountry, this.selectedCountry);
     gl.uniform1i(this.uniforms.uFocusedCountry, this.focusedCountry);
     gl.uniform1f(this.uniforms.uTime, timeSec);

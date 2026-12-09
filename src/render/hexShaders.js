@@ -3,7 +3,7 @@
  * Renders all 320,000 hexes (800x400) in a single fullscreen pass at 60-120 FPS with:
  *   - 5 Map Modes: Political [0], Districts [1], Terrain [2], Population [3], Elevation [4]
  *   - HOI4-style translucent country fills with strong border gradients & crisp dark-ink borders
- *   - Fixed district boundaries + selected district illumination
+ *   - Fixed parent district boundaries + dynamic (district, owner) slice outlines & split-sibling ghosts
  *   - Live wartime 45-deg occupation hatching (ownerId != controllerId) & glowing crimson frontlines
  *   - Real-DEM 3-octave ridged mountain shading, connected dual-graph rivers, coastlines & bathymetry
  */
@@ -39,6 +39,7 @@ uniform float uReliefStrength;
 uniform ivec2 uHoverHex;
 uniform ivec2 uSelectedHex;
 uniform int   uSelectedDistrict;
+uniform int   uSelectedSliceOwner;
 uniform int   uSelectedCountry;
 uniform int   uFocusedCountry;
 uniform float uTime;
@@ -264,12 +265,15 @@ void main() {
   float countryInnerBand = 0.0;
   float districtBorder = 0.0;
   float selDistrictEdge = 0.0;
+  float selParentSiblingEdge = 0.0;
   float selCountryEdge = 0.0;
   float focusCountryEdge = 0.0;
   vec2 grad = vec2(0.0);
 
   bool oddRow = ((row & 1) == 1);
-  bool isSelDist = isLand && (uSelectedDistrict > 0) && (int(distId) == uSelectedDistrict);
+  bool isSelParent = isLand && (uSelectedDistrict > 0) && (int(distId) == uSelectedDistrict);
+  bool isSelSlice = isSelParent && (uSelectedSliceOwner <= 0 || int(ownerId) == uSelectedSliceOwner);
+  bool isSelSibling = isSelParent && (uSelectedSliceOwner > 0) && (int(ownerId) != uSelectedSliceOwner);
   bool isSelCountry = isLand && (uSelectedCountry > 0) && (int(ctrlId) == uSelectedCountry);
   bool isFocusCountry = isLand && (uFocusedCountry > 0) && (int(ctrlId) == uFocusedCountry);
 
@@ -309,14 +313,17 @@ void main() {
       riverBank = max(riverBank, 1.0 - smoothstep(max(0.0, bankW - 0.5 * bAA), bankW + 0.5 * bAA, eDist));
     }
 
-    // Political & District edges between land hexes
+    // Political & District Slice edges between land hexes
     if (isLand && inBounds && nLand) {
       uvec4 npol = fetchPolitical(nc, nr);
+      uint nOwner = npol.r;
       uint nCtrl = npol.g;
       uint nDist = npol.b;
 
+      bool ownerDiff = (ownerId != nOwner);
       bool ctrlDiff = (ctrlId != nCtrl);
       bool distDiff = (distId != nDist);
+      bool sliceDiff = distDiff || ownerDiff;
 
       // Painted-on country border & inner highlight band (constant thickness relative to hexes)
       if (ctrlDiff) {
@@ -327,14 +334,19 @@ void main() {
         countryInnerBand = max(countryInnerBand, 1.0 - smoothstep(0.0, bandW, eDist));
       }
 
-      if (distDiff && !ctrlDiff) {
+      if (sliceDiff && !ctrlDiff) {
         float dW = clamp(pxWorld * (uMapMode == 1 ? 1.35 : 0.95), 0.025, 0.14);
         districtBorder = max(districtBorder, 1.0 - smoothstep(dW * 0.30, dW, eDist));
       }
 
-      if (isSelDist && nDist != distId) {
+      if (isSelSlice && (nDist != distId || (uSelectedSliceOwner > 0 && nOwner != ownerId))) {
         float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
         selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
+      }
+
+      if (isSelSibling && nDist != distId) {
+        float spW = clamp(pxWorld * 1.7, 0.038, 0.17);
+        selParentSiblingEdge = max(selParentSiblingEdge, 1.0 - smoothstep(spW * 0.3, spW, eDist));
       }
 
       if (isSelCountry && int(nCtrl) != uSelectedCountry) {
@@ -349,9 +361,13 @@ void main() {
         focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(max(0.0, fcW - 0.5 * fcAA), fcW + 0.5 * fcAA, eDist));
       }
     } else {
-      if (isSelDist && (!inBounds || !nLand)) {
+      if (isSelSlice && (!inBounds || !nLand)) {
         float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
         selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
+      }
+      if (isSelSibling && (!inBounds || !nLand)) {
+        float spW = clamp(pxWorld * 1.7, 0.038, 0.17);
+        selParentSiblingEdge = max(selParentSiblingEdge, 1.0 - smoothstep(spW * 0.3, spW, eDist));
       }
       if (isSelCountry && (!inBounds || !nLand)) {
         float scW = 0.125;
@@ -402,12 +418,13 @@ void main() {
       } else {
         color = mix(terrainCol, cCol, fillAlpha);
       }
-      if (isSelDist) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);
+      if (isSelSlice) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);
+      else if (isSelSibling) color = mix(color, vec3(0.45, 0.78, 0.92), 0.08);
     } else {
       color = (uFocusedCountry > 0) ? (terrainCol * 0.86) : terrainCol;
     }
   } else if (uMapMode == 1) {
-    // DISTRICTS MODE: Distinct muted harmonic fill per fixed regional district
+    // DISTRICTS MODE: Distinct muted harmonic fill per dynamic district slice
     if (isLand && distId > 0u) {
       vec3 cCol = fetchCountryColor(ownerId);
       vec3 dCol = districtTintColor(distId, cCol);
@@ -422,7 +439,8 @@ void main() {
       } else {
         color = mix(terrainCol, dCol, isFocusCountry ? 0.82 : 0.74);
       }
-      if (isSelDist) color = mix(color, vec3(0.98, 0.84, 0.42), 0.22);
+      if (isSelSlice) color = mix(color, vec3(0.98, 0.84, 0.42), 0.22);
+      else if (isSelSibling) color = mix(color, vec3(0.48, 0.82, 0.94), 0.11);
     } else {
       color = terrainCol * 0.85;
     }
@@ -522,9 +540,15 @@ void main() {
     color = mix(color, coastCol, coastEdge * (isLand ? 0.80 : 0.42));
   }
 
-  // Selected Fixed District tactical amber outline
+  // Split-sibling parent district dashed ghost outline (shows full parent district when split)
+  if (selParentSiblingEdge > 0.01) {
+    float dash = step(0.35, fract((fragPx.x - fragPx.y) / 10.0));
+    color = mix(color, vec3(0.48, 0.82, 0.94), selParentSiblingEdge * (0.40 + 0.42 * dash));
+  }
+
+  // Selected District Slice tactical amber outline
   if (selDistrictEdge > 0.01) {
-    color = mix(color, vec3(0.92, 0.74, 0.32), selDistrictEdge * 0.82);
+    color = mix(color, vec3(0.92, 0.74, 0.32), selDistrictEdge * 0.86);
   }
 
   // Selected Controlling Country crisp pale-ivory perimeter outline

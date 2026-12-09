@@ -271,21 +271,67 @@ html, body {
 
 .district-strip {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
   background: rgba(200, 162, 75, 0.08);
   border: 1px solid rgba(200, 162, 75, 0.34);
   margin-bottom: 7px;
   font-size: 11.5px;
 }
 
+.district-strip.split {
+  background: rgba(74, 141, 168, 0.10);
+  border-color: rgba(200, 162, 75, 0.55);
+}
+
+.district-strip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.district-strip-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  color: var(--text-muted);
+}
+
+.district-siblings {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #9ecce0;
+  padding-top: 3px;
+  border-top: 1px solid rgba(74, 141, 168, 0.28);
+  line-height: 1.35;
+}
+
+.slice-badge {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border: 1px solid rgba(200, 162, 75, 0.45);
+  color: var(--amber-bright);
+  background: rgba(200, 162, 75, 0.12);
+}
+
+.slice-badge.split {
+  border-color: rgba(74, 141, 168, 0.7);
+  color: #9ecce0;
+  background: rgba(74, 141, 168, 0.18);
+}
+
 .district-strip b {
   color: var(--amber-bright);
 }
 
-.district-strip span {
+.district-strip span.dist-metrics {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
@@ -339,6 +385,17 @@ html, body {
   font-size: 10.5px;
   padding: 5px 6px;
   outline: none;
+}
+
+.btn-intel {
+  border-color: rgba(74, 141, 168, 0.65);
+  color: #9ecce0;
+}
+
+.btn-intel:hover {
+  background: rgba(74, 141, 168, 0.24);
+  border-color: #6bb2cf;
+  color: #d7eef8;
 }
 
 .btn-danger {
@@ -656,7 +713,7 @@ html, body {
       <div class="brand">
         <div class="brand-mark"></div>
         <div class="brand-title">NEW DAWN</div>
-        <div class="brand-tag">CHUNK 1 · STEP 2 // COUNTRIES &amp; DISTRICTS</div>
+        <div class="brand-tag">CHUNK 1 · STEP 2 // COUNTRIES &amp; SPLITTABLE DISTRICTS</div>
       </div>
       <div class="telemetry-strip" id="global-stats"></div>
       <div class="telemetry-strip">
@@ -673,10 +730,13 @@ html, body {
       </div>
       <div class="tool-grid">
         <button class="btn-tactical active" data-brush="inspect">INSPECT</button>
-        <button class="btn-tactical" data-brush="annex-hex">ANNEX HEX</button>
-        <button class="btn-tactical" data-brush="occupy-hex">OCCUPY HEX</button>
-        <button class="btn-tactical" data-brush="annex-dist">ANNEX DIST</button>
-        <button class="btn-tactical" data-brush="occupy-dist">OCCUPY DIST</button>
+        <button class="btn-tactical" data-brush="annex-hex" title="Paint legal hex ownership (auto-splits/merges slices)">ANNEX HEX</button>
+        <button class="btn-tactical" data-brush="occupy-hex" title="Paint wartime military occupation (preserves slices)">OCCUPY HEX</button>
+        <button class="btn-tactical" data-brush="annex-slice" title="Annex clicked dynamic district slice (auto-merges if you hold a sibling slice)">ANNEX SLICE</button>
+        <button class="btn-tactical" data-brush="occupy-slice" title="Militarily occupy clicked dynamic district slice">OCCUPY SLICE</button>
+        <button id="btn-annex-occupied" class="btn-tactical btn-intel" title="Annex all hexes currently occupied by selected country (splits/merges along frontline)">ANNEX OCC</button>
+        <button class="btn-tactical" data-brush="annex-dist" title="Annex entire fixed parent district (reunifies any split slices)">ANNEX DIST</button>
+        <button class="btn-tactical" data-brush="occupy-dist" title="Militarily occupy entire fixed parent district">OCCUPY DIST</button>
         <button id="btn-reset-borders" class="btn-tactical btn-danger">RESET 2025</button>
       </div>
       <div class="tool-row">
@@ -1238,14 +1298,31 @@ exports.unpackWorldHexes = unpackWorldHexes;
 },
 "src/sim/politicalState.js": function(exports, __req) {
 /**
- * New Dawn — Political State Manager (Countries with Changeable Land Borders & Fixed Districts)
- * Enforces the Chunk 1 Step 2 invariants:
- *   - Districts are FIXED administrative groupings of land hexes (0 on water).
+ * New Dawn — Political State Manager (Changeable Land Borders & Dynamic Splittable District Slices)
+ * Enforces Chunk 1 Step 2 territory organization invariants:
+ *   - Parent Districts (1..~847) are FIXED geographic groupings of land hexes (0 on water).
  *   - Country borders (ownerId & wartime controllerId) are CHANGEABLE, ONLY on land.
+ *   - District Slices are DYNAMIC administrative partitions keyed uniquely by (districtId, ownerId):
+ *       * At most one slice exists per (districtId, ownerId) pair.
+ *       * Annexing hexes into a parent district you already hold a slice of auto-merges into that slice.
+ *       * Losing your last hex in a parent district auto-dissolves that slice.
+ *       * Reclaiming all hexes of a parent district auto-reunifies it into a single intact slice.
+ *       * Wartime occupation (controllerId != ownerId) NEVER splits or dissolves slices; it only
+ *         updates each slice's controlled/occupied hex & population counters.
  */
 
-const { TOTAL_HEXES } = __req("src/core/constants.js");
+const { TOTAL_HEXES, GEO_FLAG } = __req("src/core/constants.js");
 const { LabelLayoutEngine, buildLabelVariants } = __req("src/sim/labelLayout.js");
+
+function makeSliceKey(districtId, ownerId) {
+  return districtId * 65536 + ownerId;
+}
+
+function splitSliceKey(sliceKey) {
+  const ownerId = sliceKey % 65536;
+  const districtId = (sliceKey - ownerId) / 65536;
+  return { districtId, ownerId };
+}
 
 function cloneLabels(list) {
   return list.map((l) => ({ x: l.x, y: l.y, a: l.a, w: l.w, h: l.h, t: l.t.slice() }));
@@ -1280,22 +1357,28 @@ class PoliticalState {
         labels: cloneLabels(initLabels),
         initialLabels: cloneLabels(initLabels),
         labelVariants: buildLabelVariants(c.n, c.iso),
-        // Live mutable aggregates
+        // Live mutable territory aggregates
         hexCount: 0,
         controlledHexCount: 0,
-        districtCount: 0,
+        sliceCount: 0,
+        districtCount: 0,      // Kept synced with sliceCount for convenience
+        fullDistrictCount: 0,
+        splitSliceCount: 0,
+        sliceKeys: new Set(),
         population: 0,
+        controlledPopulation: 0,
       };
     });
 
     this.countryById = new Map();
     for (const c of this.countries) this.countryById.set(c.id, c);
 
+    // Fixed parent districts (immutable geographic regions)
     this.districts = meta.districts.map((d) => ({
       id: d.id,
       name: d.n,
       initialOwnerId: d.o,
-      ownerId: d.o,        // Legal majority owner (derived/updated on transfer)
+      soleOwnerId: d.o,      // Country ID if intact (1 owner); 0 if split across multiple owners
       capitalHex: d.ch,
       population: d.p,
       hexCount: d.h,
@@ -1303,13 +1386,15 @@ class PoliticalState {
       centerY: d.y,
       isCoastal: !!d.co,
       hasPort: !!d.pt,
-      hexes: null,         // Int32Array of fixed land hex indices
+      hexes: null,           // Int32Array of fixed land hex indices belonging to this parent district
+      sliceKeys: [],         // Active dynamic slice keys partitioning this parent district
+      isSplit: false,
     }));
 
     this.districtById = new Map();
     for (const d of this.districts) this.districtById.set(d.id, d);
 
-    // Precompute fixed hex index lists per district for O(K) district transfers
+    // Precompute fixed hex index lists per parent district
     const buckets = new Map();
     for (const d of this.districts) buckets.set(d.id, []);
     for (let i = 0; i < TOTAL_HEXES; i++) {
@@ -1323,6 +1408,10 @@ class PoliticalState {
       d.hexes = Int32Array.from(buckets.get(d.id) || []);
     }
 
+    // Dynamic district slices keyed uniquely by makeSliceKey(districtId, ownerId)
+    this.slices = new Map();
+    this.splitDistrictCount = 0;
+
     // Mutable border arrays (ONLY non-zero on land hexes)
     this.ownerId = new Uint16Array(TOTAL_HEXES);
     this.controllerId = new Uint16Array(TOTAL_HEXES);
@@ -1332,7 +1421,7 @@ class PoliticalState {
     this.resetBorders();
   }
 
-  /** Restore initial 2025 borders from fixed district initial owners. */
+  /** Restore initial 2025 borders, unified parent slices, and initial labels. */
   resetBorders() {
     const { terrain, districtId } = this.world;
     for (let i = 0; i < TOTAL_HEXES; i++) {
@@ -1346,9 +1435,7 @@ class PoliticalState {
         this.controllerId[i] = cid;
       }
     }
-    for (const d of this.districts) {
-      d.ownerId = d.initialOwnerId;
-    }
+
     for (const c of this.countries) {
       c.labels = cloneLabels(c.initialLabels);
       const p = c.labels[0];
@@ -1358,11 +1445,55 @@ class PoliticalState {
       c.labelW = p ? p.w : 0;
       c.labelH = p ? p.h : 0;
     }
+
     this.dirtyLabelCountries.clear();
     this.labelsResetFlag = true;
-    this.recomputeTotals();
+    this.rebuildAllSlicesAndTotals();
     this.dirty = true;
     this.changeCount++;
+  }
+
+  /** Rebuild every dynamic district slice and all country aggregates from scratch. */
+  rebuildAllSlicesAndTotals() {
+    this.slices.clear();
+    this.splitDistrictCount = 0;
+
+    for (const c of this.countries) {
+      c.hexCount = 0;
+      c.controlledHexCount = 0;
+      c.sliceCount = 0;
+      c.districtCount = 0;
+      c.fullDistrictCount = 0;
+      c.splitSliceCount = 0;
+      c.sliceKeys.clear();
+      c.population = 0;
+      c.controlledPopulation = 0;
+    }
+
+    const { terrain, basePop } = this.world;
+    for (let i = 0; i < TOTAL_HEXES; i++) {
+      if (terrain[i] < 2) continue;
+      const o = this.ownerId[i];
+      const ctrl = this.controllerId[i];
+      const pop = basePop[i];
+      const oc = this.countryById.get(o);
+      if (oc) {
+        oc.hexCount++;
+        oc.population += pop;
+      }
+      const cc = this.countryById.get(ctrl);
+      if (cc) {
+        cc.controlledHexCount++;
+        cc.controlledPopulation += pop;
+      }
+    }
+
+    for (const d of this.districts) {
+      d.sliceKeys = [];
+      d.isSplit = false;
+      d.soleOwnerId = 0;
+      this._rebuildDistrictSlices(d.id);
+    }
   }
 
   /** Recompute fitted labels for all countries whose controlled territory changed. */
@@ -1373,7 +1504,7 @@ class PoliticalState {
     return this.labelEngine.recomputeForCountries(ids, this);
   }
 
-  /** Change legal ownership & control of a single land hex. Rejects water hexes. */
+  /** Change legal ownership & control of a single land hex. Auto-splits/merges parent district slices. */
   setHexOwner(idx, newCountryId) {
     if (idx < 0 || idx >= TOTAL_HEXES) return false;
     if (this.world.terrain[idx] < 2) return false; // Strictly land-only borders
@@ -1384,13 +1515,14 @@ class PoliticalState {
     if (prevOwner === newCountryId && prevCtrl === newCountryId) return false;
 
     const pop = this.world.basePop[idx];
-    this._adjustCountryDelta(prevOwner, -1, 0, -pop);
-    this._adjustCountryDelta(prevCtrl, 0, -1, 0);
+    this._adjustOwnerDelta(prevOwner, -1, -pop);
+    this._adjustControllerDelta(prevCtrl, -1, -pop);
     this.ownerId[idx] = newCountryId;
     this.controllerId[idx] = newCountryId;
-    this._adjustCountryDelta(newCountryId, 1, 1, pop);
+    this._adjustOwnerDelta(newCountryId, 1, pop);
+    this._adjustControllerDelta(newCountryId, 1, pop);
 
-    this._syncDistrictOwner(this.world.districtId[idx]);
+    this._rebuildDistrictSlices(this.world.districtId[idx]);
     if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
     if (prevOwner > 0) this.dirtyLabelCountries.add(prevOwner);
     this.dirtyLabelCountries.add(newCountryId);
@@ -1399,7 +1531,56 @@ class PoliticalState {
     return true;
   }
 
-  /** Change wartime military occupation (controllerId) of a single land hex. Rejects water. */
+  /**
+   * Batch-transfer legal ownership & control of an arbitrary set of land hexes to newCountryId.
+   * Each affected parent district is synced exactly once (splitting, merging, or reunifying slices).
+   * Returns number of hexes whose owner or controller changed.
+   */
+  transferHexes(hexIndices, newCountryId) {
+    if (!hexIndices || !this.countryById.has(newCountryId)) return 0;
+    const { terrain, basePop, districtId } = this.world;
+    const touchedDistricts = new Set();
+    let changedCount = 0;
+
+    for (let k = 0; k < hexIndices.length; k++) {
+      const idx = hexIndices[k];
+      if (idx < 0 || idx >= TOTAL_HEXES) continue;
+      if (terrain[idx] < 2) continue;
+
+      const prevOwner = this.ownerId[idx];
+      const prevCtrl = this.controllerId[idx];
+      if (prevOwner === newCountryId && prevCtrl === newCountryId) continue;
+
+      const pop = basePop[idx];
+      this._adjustOwnerDelta(prevOwner, -1, -pop);
+      this._adjustControllerDelta(prevCtrl, -1, -pop);
+      this.ownerId[idx] = newCountryId;
+      this.controllerId[idx] = newCountryId;
+      this._adjustOwnerDelta(newCountryId, 1, pop);
+      this._adjustControllerDelta(newCountryId, 1, pop);
+
+      if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
+      if (prevOwner > 0) this.dirtyLabelCountries.add(prevOwner);
+      const did = districtId[idx];
+      if (did > 0) touchedDistricts.add(did);
+      changedCount++;
+    }
+
+    if (changedCount > 0) {
+      for (const did of touchedDistricts) {
+        this._rebuildDistrictSlices(did);
+      }
+      this.dirtyLabelCountries.add(newCountryId);
+      this.dirty = true;
+      this.changeCount++;
+    }
+    return changedCount;
+  }
+
+  /**
+   * Change wartime military occupation (controllerId) of a single land hex. Rejects water.
+   * Never splits or dissolves district slices; updates slice occupation counters in O(1).
+   */
   setHexController(idx, newCountryId) {
     if (idx < 0 || idx >= TOTAL_HEXES) return false;
     if (this.world.terrain[idx] < 2) return false; // Strictly land-only
@@ -1408,9 +1589,28 @@ class PoliticalState {
     const prevCtrl = this.controllerId[idx];
     if (prevCtrl === newCountryId) return false;
 
-    this._adjustCountryDelta(prevCtrl, 0, -1, 0);
+    const owner = this.ownerId[idx];
+    const pop = this.world.basePop[idx];
+    this._adjustControllerDelta(prevCtrl, -1, -pop);
     this.controllerId[idx] = newCountryId;
-    this._adjustCountryDelta(newCountryId, 0, 1, 0);
+    this._adjustControllerDelta(newCountryId, 1, pop);
+
+    // Update owning slice's controlled/occupied counters without splitting or dissolving slices
+    const did = this.world.districtId[idx];
+    const slice = (did > 0 && owner > 0) ? this.slices.get(makeSliceKey(did, owner)) : null;
+    if (slice) {
+      const wasControlled = (prevCtrl === owner);
+      const nowControlled = (newCountryId === owner);
+      if (wasControlled && !nowControlled) {
+        slice.controlledHexCount--;
+        slice.occupiedHexCount++;
+        slice.controlledPop -= pop;
+      } else if (!wasControlled && nowControlled) {
+        slice.controlledHexCount++;
+        slice.occupiedHexCount--;
+        slice.controlledPop += pop;
+      }
+    }
 
     if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
     this.dirtyLabelCountries.add(newCountryId);
@@ -1419,118 +1619,312 @@ class PoliticalState {
     return true;
   }
 
-  /** Annex an entire fixed district to a new sovereign owner (peace treaty / annexation). */
+  /** Batch wartime occupation of land hexes without altering legal ownership or slices. */
+  occupyHexes(hexIndices, newCountryId) {
+    if (!hexIndices || !this.countryById.has(newCountryId)) return 0;
+    const { terrain, basePop, districtId } = this.world;
+    let changedCount = 0;
+
+    for (let k = 0; k < hexIndices.length; k++) {
+      const idx = hexIndices[k];
+      if (idx < 0 || idx >= TOTAL_HEXES) continue;
+      if (terrain[idx] < 2) continue;
+
+      const prevCtrl = this.controllerId[idx];
+      if (prevCtrl === newCountryId) continue;
+
+      const owner = this.ownerId[idx];
+      const pop = basePop[idx];
+      this._adjustControllerDelta(prevCtrl, -1, -pop);
+      this.controllerId[idx] = newCountryId;
+      this._adjustControllerDelta(newCountryId, 1, pop);
+
+      const did = districtId[idx];
+      const slice = (did > 0 && owner > 0) ? this.slices.get(makeSliceKey(did, owner)) : null;
+      if (slice) {
+        const wasControlled = (prevCtrl === owner);
+        const nowControlled = (newCountryId === owner);
+        if (wasControlled && !nowControlled) {
+          slice.controlledHexCount--;
+          slice.occupiedHexCount++;
+          slice.controlledPop -= pop;
+        } else if (!wasControlled && nowControlled) {
+          slice.controlledHexCount++;
+          slice.occupiedHexCount--;
+          slice.controlledPop += pop;
+        }
+      }
+
+      if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
+      changedCount++;
+    }
+
+    if (changedCount > 0) {
+      this.dirtyLabelCountries.add(newCountryId);
+      this.dirty = true;
+      this.changeCount++;
+    }
+    return changedCount;
+  }
+
+  /**
+   * Annex a single dynamic District Slice to a new sovereign owner.
+   * If newCountryId already owns a slice in the same parent district, the hexes merge into it.
+   */
+  transferSlice(sliceKey, newCountryId) {
+    const slice = this.slices.get(sliceKey);
+    if (!slice || !this.countryById.has(newCountryId)) return false;
+    // Copy slice hex list before rebuilding mutates/dissolves the source slice
+    const hexesCopy = Int32Array.from(slice.hexes);
+    return this.transferHexes(hexesCopy, newCountryId) > 0;
+  }
+
+  /** Militarily occupy a single dynamic District Slice without changing legal ownership. */
+  occupySlice(sliceKey, newCountryId) {
+    const slice = this.slices.get(sliceKey);
+    if (!slice || !this.countryById.has(newCountryId)) return false;
+    return this.occupyHexes(slice.hexes, newCountryId) > 0;
+  }
+
+  /** Annex an entire fixed Parent District to a new sovereign owner (auto-reunifies any split slices). */
   transferDistrict(districtId, newCountryId) {
     const dist = this.districtById.get(districtId);
     if (!dist || !this.countryById.has(newCountryId)) return false;
-
-    let changed = false;
-    for (let k = 0; k < dist.hexes.length; k++) {
-      const idx = dist.hexes[k];
-      if (this.world.terrain[idx] < 2) continue;
-      const prevOwner = this.ownerId[idx];
-      const prevCtrl = this.controllerId[idx];
-      if (prevOwner !== newCountryId || prevCtrl !== newCountryId) {
-        if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
-        if (prevOwner > 0) this.dirtyLabelCountries.add(prevOwner);
-        this.ownerId[idx] = newCountryId;
-        this.controllerId[idx] = newCountryId;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.dirtyLabelCountries.add(newCountryId);
-      dist.ownerId = newCountryId;
-      this.recomputeTotals();
-      this.dirty = true;
-      this.changeCount++;
-    }
-    return changed;
+    return this.transferHexes(dist.hexes, newCountryId) > 0;
   }
 
-  /** Militarily occupy an entire fixed district without changing legal ownership. */
+  /** Militarily occupy an entire fixed Parent District without changing legal ownership or slices. */
   occupyDistrict(districtId, newCountryId) {
     const dist = this.districtById.get(districtId);
     if (!dist || !this.countryById.has(newCountryId)) return false;
-
-    let changed = false;
-    for (let k = 0; k < dist.hexes.length; k++) {
-      const idx = dist.hexes[k];
-      if (this.world.terrain[idx] < 2) continue;
-      const prevCtrl = this.controllerId[idx];
-      if (prevCtrl !== newCountryId) {
-        if (prevCtrl > 0) this.dirtyLabelCountries.add(prevCtrl);
-        this.controllerId[idx] = newCountryId;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.dirtyLabelCountries.add(newCountryId);
-      this.recomputeTotals();
-      this.dirty = true;
-      this.changeCount++;
-    }
-    return changed;
+    return this.occupyHexes(dist.hexes, newCountryId) > 0;
   }
 
-  _adjustCountryDelta(cid, dHex, dCtrl, dPop) {
+  /**
+   * Convert all land hexes currently occupied by occupierId (optionally filtered to a specific
+   * legal owner) into legal ownership. Splits/merges parent districts cleanly along the frontline.
+   * Returns number of hexes annexed.
+   */
+  annexOccupiedBy(occupierId, fromOwnerId = 0) {
+    if (!this.countryById.has(occupierId)) return 0;
+    const { terrain } = this.world;
+    const toAnnex = [];
+    for (let i = 0; i < TOTAL_HEXES; i++) {
+      if (terrain[i] < 2) continue;
+      if (this.controllerId[i] !== occupierId) continue;
+      const o = this.ownerId[i];
+      if (o === occupierId) continue;
+      if (fromOwnerId > 0 && o !== fromOwnerId) continue;
+      toAnnex.push(i);
+    }
+    if (toAnnex.length === 0) return 0;
+    return this.transferHexes(toAnnex, occupierId);
+  }
+
+  /**
+   * Synchronize dynamic (districtId, ownerId) slices for a single parent district:
+   *   - Preserves existing slice object instances when hexes are added/removed (merge/shrink).
+   *   - Creates a new slice object when an owner first acquires hexes in this parent district.
+   *   - Dissolves a slice when an owner loses all hexes in this parent district.
+   */
+  _rebuildDistrictSlices(districtId) {
+    const dist = this.districtById.get(districtId);
+    if (!dist) return;
+
+    const wasSplit = dist.isSplit;
+
+    // 1. Detach previous slice counts from owning countries
+    for (let i = 0; i < dist.sliceKeys.length; i++) {
+      const oldKey = dist.sliceKeys[i];
+      const oldSlice = this.slices.get(oldKey);
+      if (!oldSlice) continue;
+      const ownerObj = this.countryById.get(oldSlice.ownerId);
+      if (ownerObj) {
+        ownerObj.sliceKeys.delete(oldKey);
+        ownerObj.sliceCount = Math.max(0, ownerObj.sliceCount - 1);
+        ownerObj.districtCount = ownerObj.sliceCount;
+        if (oldSlice.isFullDistrict) {
+          ownerObj.fullDistrictCount = Math.max(0, ownerObj.fullDistrictCount - 1);
+        } else {
+          ownerObj.splitSliceCount = Math.max(0, ownerObj.splitSliceCount - 1);
+        }
+      }
+    }
+
+    // 2. Bucket parent district's land hexes by legal ownerId
+    const { basePop, geoFlags } = this.world;
+    const buckets = new Map();
+    const hexes = dist.hexes;
+    for (let k = 0; k < hexes.length; k++) {
+      const idx = hexes[k];
+      const o = this.ownerId[idx];
+      if (o <= 0) continue;
+      let b = buckets.get(o);
+      if (!b) {
+        b = {
+          hexList: [],
+          pop: 0,
+          ctrlHexes: 0,
+          ctrlPop: 0,
+          isCoastal: false,
+          hasPort: false,
+          hasParentCap: false,
+          bestHubHex: idx,
+          bestHubScore: -1,
+        };
+        buckets.set(o, b);
+      }
+      b.hexList.push(idx);
+      const pop = basePop[idx];
+      b.pop += pop;
+      if (this.controllerId[idx] === o) {
+        b.ctrlHexes++;
+        b.ctrlPop += pop;
+      }
+      const flags = geoFlags[idx];
+      if (flags & GEO_FLAG.COASTAL) b.isCoastal = true;
+      if (flags & GEO_FLAG.PORT) b.hasPort = true;
+      if (idx === dist.capitalHex) b.hasParentCap = true;
+
+      // Deterministic hub scoring if this slice does not own the parent district's capital hex
+      const hubScore = pop + ((flags & GEO_FLAG.MAJOR_CITY) ? 500_000 : 0) + ((flags & GEO_FLAG.PORT) ? 25_000 : 0);
+      if (hubScore > b.bestHubScore) {
+        b.bestHubScore = hubScore;
+        b.bestHubHex = idx;
+      }
+    }
+
+    const ownerCount = buckets.size;
+    const isSplit = ownerCount > 1;
+    const nextSliceKeys = [];
+    const activeKeySet = new Set();
+    let soleOwnerId = 0;
+
+    // 3. Upsert (merge/create) active slices in place
+    for (const [oid, b] of buckets.entries()) {
+      const key = makeSliceKey(districtId, oid);
+      nextSliceKeys.push(key);
+      activeKeySet.add(key);
+      if (!isSplit) soleOwnerId = oid;
+
+      const isFull = (!isSplit && b.hexList.length === dist.hexCount);
+      const ownerObj = this.countryById.get(oid);
+      const displayName = isFull ? dist.name : `${dist.name} (${ownerObj ? ownerObj.iso : oid})`;
+      const hubHex = b.hasParentCap ? dist.capitalHex : b.bestHubHex;
+      const hexArr = Int32Array.from(b.hexList);
+
+      let slice = this.slices.get(key);
+      if (slice) {
+        // Merge / shrink in place to preserve object identity across future simulation ticks
+        slice.hexes = hexArr;
+        slice.hexCount = hexArr.length;
+        slice.controlledHexCount = b.ctrlHexes;
+        slice.occupiedHexCount = hexArr.length - b.ctrlHexes;
+        slice.population = b.pop;
+        slice.controlledPop = b.ctrlPop;
+        slice.hubHex = hubHex;
+        slice.isCoastal = b.isCoastal;
+        slice.hasPort = b.hasPort;
+        slice.isFullDistrict = isFull;
+        slice.displayName = displayName;
+      } else {
+        slice = {
+          key,
+          districtId,
+          ownerId: oid,
+          hexes: hexArr,
+          hexCount: hexArr.length,
+          controlledHexCount: b.ctrlHexes,
+          occupiedHexCount: hexArr.length - b.ctrlHexes,
+          population: b.pop,
+          controlledPop: b.ctrlPop,
+          hubHex,
+          isCoastal: b.isCoastal,
+          hasPort: b.hasPort,
+          isFullDistrict: isFull,
+          displayName,
+        };
+        this.slices.set(key, slice);
+      }
+
+      if (ownerObj) {
+        ownerObj.sliceKeys.add(key);
+        ownerObj.sliceCount++;
+        ownerObj.districtCount = ownerObj.sliceCount;
+        if (isFull) ownerObj.fullDistrictCount++;
+        else ownerObj.splitSliceCount++;
+      }
+    }
+
+    // 4. Dissolve slices whose owner no longer holds any hex in this parent district
+    for (let i = 0; i < dist.sliceKeys.length; i++) {
+      const oldKey = dist.sliceKeys[i];
+      if (!activeKeySet.has(oldKey)) {
+        this.slices.delete(oldKey);
+      }
+    }
+
+    dist.sliceKeys = nextSliceKeys;
+    dist.isSplit = isSplit;
+    dist.soleOwnerId = soleOwnerId;
+
+    if (isSplit && !wasSplit) this.splitDistrictCount++;
+    else if (!isSplit && wasSplit) this.splitDistrictCount = Math.max(0, this.splitDistrictCount - 1);
+  }
+
+  _adjustOwnerDelta(cid, dHex, dPop) {
     const c = this.countryById.get(cid);
     if (!c) return;
     c.hexCount += dHex;
-    c.controlledHexCount += dCtrl;
     c.population += dPop;
   }
 
-  _syncDistrictOwner(did) {
-    const dist = this.districtById.get(did);
-    if (!dist) return;
-    const prevMajor = dist.ownerId;
-    const counts = new Map();
-    for (let k = 0; k < dist.hexes.length; k++) {
-      const o = this.ownerId[dist.hexes[k]];
-      if (o > 0) counts.set(o, (counts.get(o) || 0) + 1);
-    }
-    let bestId = prevMajor;
-    let bestCnt = -1;
-    for (const [cid, cnt] of counts.entries()) {
-      if (cnt > bestCnt) {
-        bestCnt = cnt;
-        bestId = cid;
-      }
-    }
-    if (bestId !== prevMajor) {
-      const oldC = this.countryById.get(prevMajor);
-      const newC = this.countryById.get(bestId);
-      if (oldC) oldC.districtCount = Math.max(0, oldC.districtCount - 1);
-      if (newC) newC.districtCount++;
-      dist.ownerId = bestId;
-    }
+  _adjustControllerDelta(cid, dCtrl, dCtrlPop) {
+    const c = this.countryById.get(cid);
+    if (!c) return;
+    c.controlledHexCount += dCtrl;
+    c.controlledPopulation += dCtrlPop;
   }
 
-  recomputeTotals() {
-    for (const c of this.countries) {
-      c.hexCount = 0;
-      c.controlledHexCount = 0;
-      c.districtCount = 0;
-      c.population = 0;
+  /** Lookup active slice for a (districtId, ownerId) pair, or null if none exists. */
+  getSlice(districtId, ownerId) {
+    if (districtId <= 0 || ownerId <= 0) return null;
+    return this.slices.get(makeSliceKey(districtId, ownerId)) || null;
+  }
+
+  /** Lookup the active slice owning a specific land hex index. */
+  getSliceForHex(idx) {
+    if (idx < 0 || idx >= TOTAL_HEXES) return null;
+    const did = this.world.districtId[idx];
+    const oid = this.ownerId[idx];
+    if (did <= 0 || oid <= 0) return null;
+    return this.slices.get(makeSliceKey(did, oid)) || null;
+  }
+
+  /** Return all active slices partitioning a parent district, sorted largest-first. */
+  getDistrictSlices(districtId) {
+    const dist = this.districtById.get(districtId);
+    if (!dist) return [];
+    const out = [];
+    for (let i = 0; i < dist.sliceKeys.length; i++) {
+      const s = this.slices.get(dist.sliceKeys[i]);
+      if (s) out.push(s);
     }
-    const { terrain, basePop } = this.world;
-    for (let i = 0; i < TOTAL_HEXES; i++) {
-      if (terrain[i] < 2) continue;
-      const o = this.ownerId[i];
-      const ctrl = this.controllerId[i];
-      const oc = this.countryById.get(o);
-      if (oc) {
-        oc.hexCount++;
-        oc.population += basePop[i];
-      }
-      const cc = this.countryById.get(ctrl);
-      if (cc) cc.controlledHexCount++;
+    out.sort((a, b) => b.hexCount - a.hexCount || a.ownerId - b.ownerId);
+    return out;
+  }
+
+  /** Return all active slices owned by a country, sorted largest-first. */
+  getCountrySlices(countryId) {
+    const c = this.countryById.get(countryId);
+    if (!c) return [];
+    const out = [];
+    for (const key of c.sliceKeys) {
+      const s = this.slices.get(key);
+      if (s) out.push(s);
     }
-    for (const d of this.districts) {
-      const oc = this.countryById.get(d.ownerId);
-      if (oc) oc.districtCount++;
-    }
+    out.sort((a, b) => b.population - a.population || b.hexCount - a.hexCount);
+    return out;
   }
 
   getHexInfo(idx) {
@@ -1538,15 +1932,21 @@ class PoliticalState {
     const did = this.world.districtId[idx];
     const oid = this.ownerId[idx];
     const cid = this.controllerId[idx];
+    const district = did > 0 ? this.districtById.get(did) : null;
+    const slice = (did > 0 && oid > 0) ? (this.slices.get(makeSliceKey(did, oid)) || null) : null;
     return {
-      district: did > 0 ? this.districtById.get(did) : null,
+      district,
+      slice,
       owner: oid > 0 ? this.countryById.get(oid) : null,
       controller: cid > 0 ? this.countryById.get(cid) : null,
       isOccupied: oid > 0 && cid > 0 && oid !== cid,
+      isSplit: !!(district && district.isSplit),
     };
   }
 }
 
+exports.makeSliceKey = makeSliceKey;
+exports.splitSliceKey = splitSliceKey;
 exports.PoliticalState = PoliticalState;
 },
 "src/sim/labelLayout.js": function(exports, __req) {
@@ -2453,6 +2853,7 @@ class WebGLHexMap {
       uHoverHex: gl.getUniformLocation(prog, 'uHoverHex'),
       uSelectedHex: gl.getUniformLocation(prog, 'uSelectedHex'),
       uSelectedDistrict: gl.getUniformLocation(prog, 'uSelectedDistrict'),
+      uSelectedSliceOwner: gl.getUniformLocation(prog, 'uSelectedSliceOwner'),
       uSelectedCountry: gl.getUniformLocation(prog, 'uSelectedCountry'),
       uFocusedCountry: gl.getUniformLocation(prog, 'uFocusedCountry'),
       uTime: gl.getUniformLocation(prog, 'uTime'),
@@ -2471,6 +2872,7 @@ class WebGLHexMap {
     this.hoverHex = { col: -1, row: -1 };
     this.selectedHex = { col: -1, row: -1 };
     this.selectedDistrict = 0;
+    this.selectedSliceOwner = 0;
     this.selectedCountry = 0;
     this.focusedCountry = 0;
     this.cssWidth = 1;
@@ -2597,6 +2999,7 @@ class WebGLHexMap {
     gl.uniform2i(this.uniforms.uHoverHex, this.hoverHex.col, this.hoverHex.row);
     gl.uniform2i(this.uniforms.uSelectedHex, this.selectedHex.col, this.selectedHex.row);
     gl.uniform1i(this.uniforms.uSelectedDistrict, this.selectedDistrict);
+    gl.uniform1i(this.uniforms.uSelectedSliceOwner, this.selectedSliceOwner);
     gl.uniform1i(this.uniforms.uSelectedCountry, this.selectedCountry);
     gl.uniform1i(this.uniforms.uFocusedCountry, this.focusedCountry);
     gl.uniform1f(this.uniforms.uTime, timeSec);
@@ -2613,7 +3016,7 @@ exports.WebGLHexMap = WebGLHexMap;
  * Renders all 320,000 hexes (800x400) in a single fullscreen pass at 60-120 FPS with:
  *   - 5 Map Modes: Political [0], Districts [1], Terrain [2], Population [3], Elevation [4]
  *   - HOI4-style translucent country fills with strong border gradients & crisp dark-ink borders
- *   - Fixed district boundaries + selected district illumination
+ *   - Fixed parent district boundaries + dynamic (district, owner) slice outlines & split-sibling ghosts
  *   - Live wartime 45-deg occupation hatching (ownerId != controllerId) & glowing crimson frontlines
  *   - Real-DEM 3-octave ridged mountain shading, connected dual-graph rivers, coastlines & bathymetry
  */
@@ -2649,6 +3052,7 @@ uniform float uReliefStrength;
 uniform ivec2 uHoverHex;
 uniform ivec2 uSelectedHex;
 uniform int   uSelectedDistrict;
+uniform int   uSelectedSliceOwner;
 uniform int   uSelectedCountry;
 uniform int   uFocusedCountry;
 uniform float uTime;
@@ -2874,12 +3278,15 @@ void main() {
   float countryInnerBand = 0.0;
   float districtBorder = 0.0;
   float selDistrictEdge = 0.0;
+  float selParentSiblingEdge = 0.0;
   float selCountryEdge = 0.0;
   float focusCountryEdge = 0.0;
   vec2 grad = vec2(0.0);
 
   bool oddRow = ((row & 1) == 1);
-  bool isSelDist = isLand && (uSelectedDistrict > 0) && (int(distId) == uSelectedDistrict);
+  bool isSelParent = isLand && (uSelectedDistrict > 0) && (int(distId) == uSelectedDistrict);
+  bool isSelSlice = isSelParent && (uSelectedSliceOwner <= 0 || int(ownerId) == uSelectedSliceOwner);
+  bool isSelSibling = isSelParent && (uSelectedSliceOwner > 0) && (int(ownerId) != uSelectedSliceOwner);
   bool isSelCountry = isLand && (uSelectedCountry > 0) && (int(ctrlId) == uSelectedCountry);
   bool isFocusCountry = isLand && (uFocusedCountry > 0) && (int(ctrlId) == uFocusedCountry);
 
@@ -2919,14 +3326,17 @@ void main() {
       riverBank = max(riverBank, 1.0 - smoothstep(max(0.0, bankW - 0.5 * bAA), bankW + 0.5 * bAA, eDist));
     }
 
-    // Political & District edges between land hexes
+    // Political & District Slice edges between land hexes
     if (isLand && inBounds && nLand) {
       uvec4 npol = fetchPolitical(nc, nr);
+      uint nOwner = npol.r;
       uint nCtrl = npol.g;
       uint nDist = npol.b;
 
+      bool ownerDiff = (ownerId != nOwner);
       bool ctrlDiff = (ctrlId != nCtrl);
       bool distDiff = (distId != nDist);
+      bool sliceDiff = distDiff || ownerDiff;
 
       // Painted-on country border & inner highlight band (constant thickness relative to hexes)
       if (ctrlDiff) {
@@ -2937,14 +3347,19 @@ void main() {
         countryInnerBand = max(countryInnerBand, 1.0 - smoothstep(0.0, bandW, eDist));
       }
 
-      if (distDiff && !ctrlDiff) {
+      if (sliceDiff && !ctrlDiff) {
         float dW = clamp(pxWorld * (uMapMode == 1 ? 1.35 : 0.95), 0.025, 0.14);
         districtBorder = max(districtBorder, 1.0 - smoothstep(dW * 0.30, dW, eDist));
       }
 
-      if (isSelDist && nDist != distId) {
+      if (isSelSlice && (nDist != distId || (uSelectedSliceOwner > 0 && nOwner != ownerId))) {
         float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
         selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
+      }
+
+      if (isSelSibling && nDist != distId) {
+        float spW = clamp(pxWorld * 1.7, 0.038, 0.17);
+        selParentSiblingEdge = max(selParentSiblingEdge, 1.0 - smoothstep(spW * 0.3, spW, eDist));
       }
 
       if (isSelCountry && int(nCtrl) != uSelectedCountry) {
@@ -2959,9 +3374,13 @@ void main() {
         focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(max(0.0, fcW - 0.5 * fcAA), fcW + 0.5 * fcAA, eDist));
       }
     } else {
-      if (isSelDist && (!inBounds || !nLand)) {
+      if (isSelSlice && (!inBounds || !nLand)) {
         float sdW = clamp(pxWorld * 2.2, 0.05, 0.22);
         selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
+      }
+      if (isSelSibling && (!inBounds || !nLand)) {
+        float spW = clamp(pxWorld * 1.7, 0.038, 0.17);
+        selParentSiblingEdge = max(selParentSiblingEdge, 1.0 - smoothstep(spW * 0.3, spW, eDist));
       }
       if (isSelCountry && (!inBounds || !nLand)) {
         float scW = 0.125;
@@ -3012,12 +3431,13 @@ void main() {
       } else {
         color = mix(terrainCol, cCol, fillAlpha);
       }
-      if (isSelDist) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);
+      if (isSelSlice) color = mix(color, vec3(0.95, 0.82, 0.45), 0.14);
+      else if (isSelSibling) color = mix(color, vec3(0.45, 0.78, 0.92), 0.08);
     } else {
       color = (uFocusedCountry > 0) ? (terrainCol * 0.86) : terrainCol;
     }
   } else if (uMapMode == 1) {
-    // DISTRICTS MODE: Distinct muted harmonic fill per fixed regional district
+    // DISTRICTS MODE: Distinct muted harmonic fill per dynamic district slice
     if (isLand && distId > 0u) {
       vec3 cCol = fetchCountryColor(ownerId);
       vec3 dCol = districtTintColor(distId, cCol);
@@ -3032,7 +3452,8 @@ void main() {
       } else {
         color = mix(terrainCol, dCol, isFocusCountry ? 0.82 : 0.74);
       }
-      if (isSelDist) color = mix(color, vec3(0.98, 0.84, 0.42), 0.22);
+      if (isSelSlice) color = mix(color, vec3(0.98, 0.84, 0.42), 0.22);
+      else if (isSelSibling) color = mix(color, vec3(0.48, 0.82, 0.94), 0.11);
     } else {
       color = terrainCol * 0.85;
     }
@@ -3132,9 +3553,15 @@ void main() {
     color = mix(color, coastCol, coastEdge * (isLand ? 0.80 : 0.42));
   }
 
-  // Selected Fixed District tactical amber outline
+  // Split-sibling parent district dashed ghost outline (shows full parent district when split)
+  if (selParentSiblingEdge > 0.01) {
+    float dash = step(0.35, fract((fragPx.x - fragPx.y) / 10.0));
+    color = mix(color, vec3(0.48, 0.82, 0.94), selParentSiblingEdge * (0.40 + 0.42 * dash));
+  }
+
+  // Selected District Slice tactical amber outline
   if (selDistrictEdge > 0.01) {
-    color = mix(color, vec3(0.92, 0.74, 0.32), selDistrictEdge * 0.82);
+    color = mix(color, vec3(0.92, 0.74, 0.32), selDistrictEdge * 0.86);
   }
 
   // Selected Controlling Country crisp pale-ivory perimeter outline
@@ -3602,7 +4029,7 @@ class Step2HUD {
     this.overlay = overlay;
     this.camera = camera;
 
-    this.brushMode = 'inspect'; // inspect | annex-hex | occupy-hex | annex-dist | occupy-dist
+    this.brushMode = 'inspect'; // inspect | annex-hex | occupy-hex | annex-slice | occupy-slice | annex-dist | occupy-dist
     this.activeBrushCountryId = political.countries[0]?.id || 1;
     this.lastInspectedHex = null;
 
@@ -3643,11 +4070,22 @@ class Step2HUD {
       if (this.world.terrain[i] >= 2) land++;
       totalPop += this.world.basePop[i];
     }
+    this._landHexCount = land;
+    this._worldPop = totalPop;
+    this._refreshGlobalSummary();
+  }
+
+  _refreshGlobalSummary() {
+    const sliceCount = this.political.slices.size;
+    const splitCount = this.political.splitDistrictCount;
+    const splitTag = splitCount > 0 ? ` (${splitCount} SPLIT)` : '';
+    const sliceClass = splitCount > 0 ? 'telemetry-item accent' : 'telemetry-item';
     this.elGlobalStats.innerHTML =
       `<span class="telemetry-item">NATIONS <b>${this.political.countries.length}</b></span>` +
       `<span class="telemetry-item">DISTRICTS <b>${this.political.districts.length}</b></span>` +
-      `<span class="telemetry-item">LAND <b>${land.toLocaleString()}</b></span>` +
-      `<span class="telemetry-item accent">WORLD POP <b>${formatPop(totalPop)}</b></span>`;
+      `<span class="${sliceClass}">SLICES <b>${sliceCount}${splitTag}</b></span>` +
+      `<span class="telemetry-item">LAND <b>${this._landHexCount.toLocaleString()}</b></span>` +
+      `<span class="telemetry-item accent">WORLD POP <b>${formatPop(this._worldPop)}</b></span>`;
   }
 
   _initTheaterBar() {
@@ -3703,8 +4141,19 @@ class Step2HUD {
       }
     });
 
+    document.getElementById('btn-annex-occupied').addEventListener('click', () => {
+      const annexed = this.political.annexOccupiedBy(this.activeBrushCountryId);
+      if (annexed > 0) {
+        this._refreshGlobalSummary();
+        if (this.renderer.mapMode === MAP_MODE.DISTRICTS) this._renderLegend(MAP_MODE.DISTRICTS);
+        if (this.lastInspectedHex) this.inspectHex(this.lastInspectedHex);
+      }
+    });
+
     document.getElementById('btn-reset-borders').addEventListener('click', () => {
       this.political.resetBorders();
+      this._refreshGlobalSummary();
+      if (this.renderer.mapMode === MAP_MODE.DISTRICTS) this._renderLegend(MAP_MODE.DISTRICTS);
       if (this.lastInspectedHex) this.inspectHex(this.lastInspectedHex);
     });
   }
@@ -3724,17 +4173,24 @@ class Step2HUD {
     if (this.world.terrain[idx] < 2) return false; // Strictly land-only borders!
     const cid = this.activeBrushCountryId;
     const did = this.world.districtId[idx];
+    const slice = this.political.getSliceForHex(idx);
     let changed = false;
     if (this.brushMode === 'annex-hex') {
       changed = this.political.setHexOwner(idx, cid);
     } else if (this.brushMode === 'occupy-hex') {
       changed = this.political.setHexController(idx, cid);
+    } else if (this.brushMode === 'annex-slice' && slice) {
+      changed = this.political.transferSlice(slice.key, cid);
+    } else if (this.brushMode === 'occupy-slice' && slice) {
+      changed = this.political.occupySlice(slice.key, cid);
     } else if (this.brushMode === 'annex-dist' && did > 0) {
       changed = this.political.transferDistrict(did, cid);
     } else if (this.brushMode === 'occupy-dist' && did > 0) {
       changed = this.political.occupyDistrict(did, cid);
     }
     if (changed) {
+      this._refreshGlobalSummary();
+      if (this.renderer.mapMode === MAP_MODE.DISTRICTS) this._renderLegend(MAP_MODE.DISTRICTS);
       this.inspectHex(hex);
     }
     return changed;
@@ -3785,14 +4241,14 @@ class Step2HUD {
         `<div class="legend-grid">` +
         `<div class="legend-item"><span class="legend-dot" style="background:#44668a"></span><span>Sovereign Border</span></div>` +
         `<div class="legend-item"><span class="legend-dot" style="background:repeating-linear-gradient(45deg,#44668a,#44668a 3px,#92483e 3px,#92483e 6px)"></span><span>Occupation Hatch</span></div>` +
-        `<div class="legend-item"><span class="legend-dot" style="background:#c8a24b"></span><span>Selected District</span></div>` +
-        `<div class="legend-item"><span class="legend-dot" style="background:#edf2f7"></span><span>Selected Country</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#c8a24b"></span><span>Selected Slice</span></div>` +
+        `<div class="legend-item"><span class="legend-dot" style="background:#7bc7e0"></span><span>Split Sibling</span></div>` +
         `</div>`;
     } else if (mode === MAP_MODE.DISTRICTS) {
-      this.elLegendTitle.textContent = `FIXED REGIONAL DISTRICTS (${this.political.districts.length})`;
+      this.elLegendTitle.textContent = `DISTRICTS (${this.political.districts.length}) · SLICES (${this.political.slices.size})`;
       this.elLegend.innerHTML =
         `<div style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);line-height:1.45">` +
-        `Fixed administrative units holding future economy, industry, and peace-treaty transfers. Click any land tile to outline its District.` +
+        `Fixed parent districts dynamically split per sovereign owner and auto-merge when reunited. Click a land tile to outline its active slice (amber) and split siblings (cyan).` +
         `</div>`;
     } else if (mode === MAP_MODE.TERRAIN) {
       this.elLegendTitle.textContent = 'TERRAIN CLASSIFICATION (14)';
@@ -3824,7 +4280,8 @@ class Step2HUD {
     const pInfo = this.political.getHexInfo(hex.idx);
 
     if (pInfo && pInfo.owner) {
-      const distStr = pInfo.district ? ` / <b>${pInfo.district.name}</b>` : '';
+      const distName = pInfo.slice ? pInfo.slice.displayName : (pInfo.district ? pInfo.district.name : '');
+      const distStr = distName ? ` / <b>${distName}</b>` : '';
       const occStr = pInfo.isOccupied ? ` · <b style="color:#eb6a60">OCC: ${pInfo.controller.iso}</b>` : '';
       this.elCursor.innerHTML =
         `<span><b>${pInfo.owner.name}</b>${distStr}${occStr}</span>` +
@@ -3843,6 +4300,7 @@ class Step2HUD {
   clearSelection() {
     this.renderer.selectedHex = { col: -1, row: -1 };
     this.renderer.selectedDistrict = 0;
+    this.renderer.selectedSliceOwner = 0;
     this.renderer.selectedCountry = 0;
     this.lastInspectedHex = null;
     this.elDossierPanel.classList.add('hidden');
@@ -3868,12 +4326,16 @@ class Step2HUD {
     const pInfo = this.political.getHexInfo(idx);
 
     this.renderer.selectedDistrict = pInfo?.district ? pInfo.district.id : 0;
+    this.renderer.selectedSliceOwner = pInfo?.slice ? pInfo.slice.ownerId : 0;
     this.renderer.selectedCountry = pInfo?.controller ? pInfo.controller.id : 0;
     this.elDossierCoord.textContent = `HEX [${hex.col}, ${hex.row}]`;
 
     let headerHtml = '';
     if (pInfo && pInfo.owner) {
       const c = pInfo.owner;
+      const distSummary = c.splitSliceCount > 0
+        ? `${c.sliceCount} slices (${c.splitSliceCount} split)`
+        : `${c.sliceCount} dists`;
       headerHtml += `
         <div class="country-card">
           <div class="country-left">
@@ -3881,20 +4343,51 @@ class Step2HUD {
             <div style="min-width:0">
               <div class="country-name">${c.name} <span style="color:var(--text-muted);font-weight:400;font-size:11px">[${c.iso}]</span></div>
               <div class="country-meta">${c.region} · Cap: ${c.capitalName}</div>
-              <div class="country-meta">Pop ${formatPop(c.population)} · ${c.districtCount} dists · ${c.hexCount.toLocaleString()} hexes</div>
+              <div class="country-meta">Pop ${formatPop(c.population)} · ${distSummary} · ${c.hexCount.toLocaleString()} hexes</div>
             </div>
           </div>
         </div>`;
       if (pInfo.isOccupied && pInfo.controller) {
         headerHtml += `<div class="occupied-banner">OCCUPIED BY ${pInfo.controller.name.toUpperCase()} (${pInfo.controller.iso}) · LEGAL OWNER: ${c.iso}</div>`;
       }
-      if (pInfo.district) {
+      if (pInfo.district && pInfo.slice) {
         const d = pInfo.district;
-        headerHtml += `
-          <div class="district-strip">
-            <div>DISTRICT <b>${d.name}</b></div>
-            <span>${formatPop(d.population)} · ${d.hexCount} hex${d.coastal ? ' · Coast' : ''}</span>
-          </div>`;
+        const s = pInfo.slice;
+        const coastTag = s.hasPort ? ' · Port' : (s.isCoastal ? ' · Coast' : '');
+        const occTag = s.occupiedHexCount > 0 ? ` · ${s.occupiedHexCount} occ` : '';
+        if (s.isFullDistrict) {
+          headerHtml += `
+            <div class="district-strip">
+              <div class="district-strip-top">
+                <div>DISTRICT <b>${d.name}</b></div>
+                <span class="slice-badge">INTACT</span>
+              </div>
+              <div class="district-strip-sub">
+                <span>${formatPop(s.population)} · ${s.hexCount} hexes${coastTag}${occTag}</span>
+              </div>
+            </div>`;
+        } else {
+          const siblings = this.political.getDistrictSlices(d.id);
+          const pct = Math.max(1, Math.round((s.hexCount / d.hexCount) * 100));
+          const otherStr = siblings
+            .filter((sib) => sib.ownerId !== s.ownerId)
+            .map((sib) => {
+              const sc = this.political.countryById.get(sib.ownerId);
+              return `${sc ? sc.iso : sib.ownerId} (${sib.hexCount})`;
+            })
+            .join(', ');
+          headerHtml += `
+            <div class="district-strip split">
+              <div class="district-strip-top">
+                <div>SLICE <b>${s.displayName}</b></div>
+                <span class="slice-badge split">SPLIT · ${siblings.length} OWNERS</span>
+              </div>
+              <div class="district-strip-sub">
+                <span>${formatPop(s.population)} · ${s.hexCount}/${d.hexCount} hex (${pct}%)${coastTag}${occTag}</span>
+              </div>
+              <div class="district-siblings">Parent: ${d.name} (${formatPop(d.population)} · ${d.hexCount} hex) · Also held: ${otherStr}</div>
+            </div>`;
+        }
       }
     }
 

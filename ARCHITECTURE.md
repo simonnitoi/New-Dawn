@@ -10,17 +10,17 @@
 
 | Pillar | Decision |
 | --- | --- |
-| **Map & Setting** | Real-world Earth on an 800×400 Mercator-style (Miller Cylindrical) hexagonal grid (320,000 tiles, ~105k land hexes), cylindrical East–West wraparound, clipped ~56.2°S to ~75°N. Modern / Near-Future (2025+) borders, demographics, and multipolar geopolitics. |
-| **Administrative Hierarchy** | 3-tier HOI4-style hierarchy: ~150–170 playable real sovereign nations (microstates <1 hex merged), ~900–1,100 fixed regional **Districts**, and ~105k land **Hexes**. Wars capture individual hexes (with adjacent-hex Zone of Control / frontline support) for organic frontlines and encirclements; Districts hold fixed economic/population stats and serve as peace-treaty transfer units. |
+| **Map & Setting** | Real-world Earth on an 800×400 Mercator-style (Miller Cylindrical) hexagonal grid (`320,000` tiles, `105,784` land hexes, `214,216` water hexes), cylindrical East–West wraparound, clipped `56.2°S` to `75.0°N`. Modern / Near-Future (2025+) borders, demographics (`~8.08B`), and multipolar geopolitics. |
+| **Administrative Hierarchy** | 3-tier + dynamic slice territory model (built in **Chunk 1**): `171` playable real sovereign nations (microstates `<1` hex merged), `847` immutable geographic **Parent Districts**, dynamic **`(districtId, ownerId)` District Slices** that auto-split when borders cross a parent district and auto-merge/reunify when territory consolidates under one owner, and `105,784` land **Hexes**. Wars capture individual hexes (`controllerId`) without fracturing slices; peace treaties can transfer whole parent districts, individual slices, occupied frontlines, or custom hex brushes. |
 | **Time Model** | Real-time with pause and speeds 1×–5× (hourly combat/movement ticks; daily production/supply/research; weekly diplomacy/AI/unrest; monthly demographics/fiscal settlement). |
 | **Runtime & One-Click Delivery** | Pure Browser Runtime (HTML/CSS/JS + WebGL2 + Web Worker), authored as modular ES files in `src/` and compiled by a zero-dependency Node build script into a single 100% offline, double-clickable `NewDawn.html`. |
-| **Earth GIS Data** | Offline build pipeline (`data_pipeline/`) pulls public-domain GIS datasets (Natural Earth borders/admin-1/elevation/rivers + GeoNames/WorldPop population) once, rasterizes them onto the 400×200 hex grid, and embeds compact gzipped binary assets into `NewDawn.html`. |
-| **Economy & Internal Management** | Hybrid HOI4 + Victoria-lite: districts track Population, Development, Infrastructure, Civilian/Military Factories, Strategic Resources (Oil, Steel, Rare Earths, Energy, Food), and Unrest/Loyalty; nations manage Treasury, Taxation, Debt, Mobilization, Trade, Stability, and War Support. Regional separatist revolts and full ideological civil wars emerge organically. |
+| **Earth GIS Data** | Offline build pipeline (`data_pipeline/`) pulls public-domain GIS datasets (Natural Earth 50m borders/admin-1/rivers/lakes/land + NASA/GEBCO elevation + GeoNames cities/admin1) once, rasterizes them onto the 800×400 hex grid, and embeds compact gzipped binary/JSON assets into `NewDawn.html`. |
+| **Economy & Internal Management** | Hybrid HOI4 + Victoria-lite (hex-backed physical reality + slice-level administration): physical assets (Population, Development, Infrastructure, Civilian/Military Factories, Dockyards, Strategic Resources, Forts, Damage) live on **hexes** so bombing/occupation/annexation shifts exact local capacity; **District Slices** aggregate controlled vs. occupied rollups, anchor construction queues, and track regional Unrest, Loyalty, Autonomy, and Garrisons. Nations manage Treasury, Taxation, Debt, Mobilization, Trade, Stability, and War Support, with organic separatist revolts and ideological civil wars. |
 | **External Politics** | Ideological spectrum & blocs, Alliances/Coalitions, Guarantees, Non-Aggression Pacts, Military Access, Trade & Sanctions/Embargoes, Puppets, Lend-Lease, Covert Rebel Funding (feeding District Unrest), War Justification, and Global Tension. |
 | **Warfare Domains** | Deep hex-level Land Warfare & Amphibious Invasions paired with streamlined regional Air Superiority / CAS / Drone / Strike missions and Sea Zone Fleet / Blockade / Convoy Control, plus late-game strategic missiles & nuclear weapons. |
 | **Army Production & Logistics** | Military Factory production lines for 7 core land equipment categories + Air/Naval/Missile asset pools; custom Division Designer (battalion grid + support companies); multi-source Hub/Port/Infrastructure Supply Network where encirclements starve pockets. |
 | **Battleplans & Control** | HOI4 Hybrid Control: Armies execute automated Frontlines, Fallback Lines, Offensive/Spearhead Arrows, and Amphibious Plans (with stance & planning bonus), while players can manually micro individual divisions anytime. The exact same battleplan engine powers AI armies. |
-| **Peace Treaties** | Dual-path resolution: (1) Multi-round War Score Peace Conference on capitulation (Annex, Puppet, Liberate, Demilitarize, Reparations, Resource Rights, Disarmament) with live map preview; (2) Mid-war bilateral Negotiated Ceasefires driven by warscore and war exhaustion. |
+| **Peace Treaties** | Dual-path resolution: (1) Multi-round War Score Peace Conference on capitulation (Annex Whole District / Annex Slice / Keep Occupied Frontline / Custom Hex Brush, Puppet, Liberate, Demilitarize, Reparations, Resource Rights, Disarmament) with live map preview; (2) Mid-war bilateral Negotiated Ceasefires driven by warscore and war exhaustion. |
 | **Tech Tree** | Multi-branch parallel Research Slots across 6 modern-to-near-future domains (Infantry, Armor/Mech, Artillery/Missiles/Nukes, Air/Drones, Naval, Industry/Cyber) with ahead-of-time penalties + mutually exclusive Military & Economic Doctrine trees. |
 | **AI Architecture** | 4-stage systemic pipeline: (1) Fog-respecting Perception → (2) 16-stat Abstracted Strategic Vector → (3) Utility-AI Scored Action Planner + Strategic Posture FSM → (4) Dynamic Leaders with 6-axis Personality Vectors & Traits (replaceable via elections, coups, civil wars). Fair non-cheating base AI. |
 | **Fog of War** | Soft Fog of War: geography and borders are always visible; enemy divisions and exact stockpiles/stats are hidden outside frontline/ally/recon/drone vision (fuzzy intel ranges in ledgers). Toggleable Observer/Debug View in Settings. |
@@ -66,11 +66,11 @@ flowchart LR
 
 ### Why Pure Browser + Inline Web Worker + Single-File Build?
 1. **Zero-friction one-click launch**: Double-clicking `NewDawn.html` opens directly in the default browser on `file://` with zero servers, zero Python/Node runtime requirements for the player, and zero external internet requests.
-2. **High-throughput 80k-hex simulation**: V8 JIT over flat TypedArrays (`Uint8Array`, `Uint16Array`, `Float32Array`) handles 80,000-hex BFS supply propagation, A* pathfinding, and 160 AI brains in single-digit milliseconds without stalling frame rendering.
-3. **Zero-stall GPU updates**: Hex states fit in 400×200 data textures (`80 KB` per `R8UI` channel, `160 KB` per `R16UI` channel). Uploading dirty state to WebGL2 via `texSubImage2D` takes `< 0.3 ms`.
+2. **High-throughput 320k-hex simulation**: V8 JIT over flat TypedArrays (`Uint8Array`, `Uint16Array`, `Uint32Array`) handles `105,784`-land-hex loops, BFS supply propagation, hierarchical A* pathfinding, and `171` AI brains in single-digit milliseconds without stalling frame rendering.
+3. **Zero-stall GPU updates**: Hex states fit in `800×400` data textures (`320 KB` per `R8` channel, `1.28 MB` for `RGBA8UI`, `2.56 MB` for `RGBA16UI`). Uploading dirty state to WebGL2 via `texSubImage2D` takes `< 1 ms`.
 4. **`file://` compatibility guarantees**:
-   - Worker code is bundled as a string and spawned via `URL.createObjectURL(new Blob([WORKER_SRC], { type: 'application/javascript' }))`.
-   - Binary Earth map data is gzipped at build time, Base64-embedded in `NewDawn.html`, and inflated on startup via native `DecompressionStream('gzip')` (with a tiny pure-JS inflate fallback if ever needed).
+   - In Chunk 2+, simulation Worker code is bundled as a string and spawned via `URL.createObjectURL(new Blob([WORKER_SRC], { type: 'application/javascript' }))`. (In Chunk 1, `PoliticalState` and `LabelLayoutEngine` run directly on the main thread alongside WebGL2 for immediate zero-latency map editing.)
+   - Binary Earth map data is gzipped at build time, Base64-embedded in `NewDawn.html`, and inflated on startup via native `DecompressionStream('gzip')`.
    - No external font CDNs, image URLs, or `fetch()` calls to local files at runtime.
    - Saves default to `IndexedDB` with automatic fallback/supplement via direct `.ndsave` file download/import (`Blob` + `<input type="file">`).
 
@@ -83,69 +83,74 @@ New-Dawn/
 ├── PLAN.md                       # Master chunk/step checklist
 ├── ARCHITECTURE.md               # This architectural blueprint
 ├── NewDawn.html                  # Generated 1-click standalone playable build (updated every step)
-├── data_pipeline/                # Offline one-time GIS build scripts (Python / Node)
-│   ├── fetch_gis.py              # Downloads Natural Earth 50m/110m, elevation, GeoNames cities
-│   ├── bake_world_map.py         # Rasterizes 400x200 hexes, districts, countries, rivers, pop
+├── data_pipeline/                # Offline one-time GIS build scripts (Python)
+│   ├── fetch_gis.py              # Downloads Natural Earth 50m, DEM, GeoNames cities & admin1
+│   ├── bake_world_map.py         # Rasterizes 800x400 hexes, terrains, elevation, rivers, pop, places
+│   ├── bake_political.py         # Bakes 171 countries, 847 parent districts & initial label layouts
 │   ├── validate_map.py           # Verifies contiguity, pop totals, straits, country counts
-│   └── raw/                      # Cached raw public-domain GIS downloads (gitignored/offline cache)
+│   └── raw/                      # Cached raw public-domain GIS downloads (offline cache)
 ├── data/                         # Baked static world assets consumed by tools/build.mjs
-│   ├── world_hexes.bin.gz        # Compact SoA binary for 80,000 hexes
-│   ├── world_meta.json.gz        # Countries, districts, sea/air zones, leaders, initial OOB
-│   ├── tech_tree.json            # Tech & doctrine definitions
-│   ├── units_equipment.json      # Equipment categories, battalion definitions, terrain modifiers
-│   └── leader_traits.json        # Leader trait tables & personality archetypes
+│   ├── world_hexes.bin.gz        # Compact SoA binary for 320,000 hexes (~425 KB gz)
+│   ├── world_meta.json.gz        # 171 countries, 847 parent districts, initial labels (~39 KB gz)
+│   ├── world_places.json.gz      # Major cities & capitals for zoom-tiered symbols/labels (~16 KB gz)
+│   ├── tech_tree.json            # [Chunk 2] Tech & doctrine definitions
+│   ├── units_equipment.json      # [Chunk 2] Equipment categories, battalion definitions, terrain modifiers
+│   └── leader_traits.json        # [Chunk 3] Leader trait tables & personality archetypes
 ├── src/
-│   ├── main.js                   # Bootstrapping, worker bridge, frame loop
+│   ├── main.js                   # Bootstrapping, input handling, frame loop (Chunk 1 built; worker bridge in Chunk 2)
 │   ├── core/
-│   │   ├── constants.js          # Grid dimensions (400x200), enums, balance constants
-│   │   ├── hexMath.js            # Odd-r pointy-top coords, wraparound, neighbors, distance, Mercator
+│   │   ├── constants.js          # Grid dimensions (800x400), terrain table, geoFlags, map modes
+│   │   ├── hexMath.js            # Odd-r pointy-top coords, wraparound, neighbors, distance, Miller projection
 │   │   ├── prng.js               # Deterministic Xoroshiro128** seeded PRNG
-│   │   ├── binaryCodec.js        # Pack/unpack world_hexes.bin & save compression
-│   │   └── eventBus.js           # Typed command/event definitions (UI <-> Worker)
+│   │   ├── binaryCodec.js        # Pack/unpack NDM1 world_hexes.bin & gzip helpers
+│   │   └── eventBus.js           # [Chunk 2] Typed command/event definitions (UI <-> Worker)
 │   ├── sim/
-│   │   ├── workerEntry.js        # Simulation Worker entrypoint & tick scheduler
-│   │   ├── worldState.js         # Central SoA hex arrays + entity registries
-│   │   ├── economy.js            # District stats, factories, resources, GDP, budget, trade
-│   │   ├── internalPolitics.js   # Stability, war support, ideologies, unrest, revolts, civil wars
-│   │   ├── diplomacy.js          # Relations, factions, treaties, sanctions, covert ops, tension
-│   │   ├── production.js         # Equipment lines, division templates, manpower, training
-│   │   ├── supply.js             # Multi-source BFS/Dijkstra supply hubs, ports, convoys, attrition
-│   │   ├── combat.js             # Hex land combat, breakthrough/org/HP, encirclement, amphibious
-│   │   ├── airNaval.js           # Strategic Air Zones, Drones, Naval Sea Zones, Blockades, Missiles
-│   │   ├── battleplan.js         # Frontline extraction, Hungarian/greedy allocation, advance AI
-│   │   ├── peaceConference.js    # War score bidding conference + bilateral ceasefire engine
-│   │   ├── tech.js               # Parallel research slots, ahead-of-time curves, doctrines
-│   │   └── saveLoad.js           # Deterministic snapshot serialization & migration
+│   │   ├── politicalState.js     # [Chunk 1] Changeable borders & dynamic (districtId, ownerId) District Slices
+│   │   ├── labelLayout.js        # [Chunk 1] Live multi-component angled country label refitter
+│   │   ├── workerEntry.js        # [Chunk 2] Simulation Worker entrypoint & tick scheduler
+│   │   ├── worldState.js         # [Chunk 2] Central SoA hex arrays + entity registries
+│   │   ├── economy.js            # [Chunk 2] Hex-backed industry/resources + slice/country economy
+│   │   ├── internalPolitics.js   # [Chunk 2] Stability, war support, ideologies, slice unrest, revolts, civil wars
+│   │   ├── diplomacy.js          # [Chunk 2] Relations, factions, treaties, sanctions, covert ops, tension
+│   │   ├── production.js         # [Chunk 2] Equipment lines, division templates, manpower, training
+│   │   ├── supply.js             # [Chunk 2] Multi-source BFS/Dijkstra supply hubs, ports, convoys, attrition
+│   │   ├── combat.js             # [Chunk 2] Hex land combat, breakthrough/org/HP, encirclement, amphibious
+│   │   ├── airNaval.js           # [Chunk 2] Strategic Air Zones, Drones, Naval Sea Zones, Blockades, Missiles
+│   │   ├── battleplan.js         # [Chunk 2] Frontline extraction, Hungarian/greedy allocation, advance AI
+│   │   ├── peaceConference.js    # [Chunk 2] War score bidding conference + bilateral ceasefire engine
+│   │   ├── tech.js               # [Chunk 2] Parallel research slots, ahead-of-time curves, doctrines
+│   │   └── saveLoad.js           # [Chunk 2] Deterministic snapshot serialization & migration
 │   ├── ai/
-│   │   ├── perception.js         # Chunk 3 Step 1: Fog-respecting info extraction
-│   │   ├── abstraction.js        # Chunk 3 Step 2: 16-stat Strategic State Vector
-│   │   ├── brain.js              # Chunk 3 Step 3: Utility-AI action scorer + Posture FSM
-│   │   └── leaders.js            # Chunk 3 Step 4: Leader personalities, traits, succession
+│   │   ├── perception.js         # [Chunk 3 Step 1] Fog-respecting info extraction
+│   │   ├── abstraction.js        # [Chunk 3 Step 2] 16-stat Strategic State Vector
+│   │   ├── brain.js              # [Chunk 3 Step 3] Utility-AI action scorer + Posture FSM
+│   │   └── leaders.js            # [Chunk 3 Step 4] Leader personalities, traits, succession
 │   ├── render/
 │   │   ├── camera.js             # Smooth pan/zoom, horizontal cylindrical wrap, screen<->hex pick
-│   │   ├── webglMap.js           # WebGL2 context, data textures, shader uniforms, render pass
-│   │   ├── hexShaders.js         # Analytical pointy-top hex GLSL shaders + all 9 map modes
-│   │   └── tacticalOverlay.js    # Canvas2D NATO counters, battleplan arrows, labels, borders
+│   │   ├── webglMap.js           # WebGL2 context, 800x400 data textures, shader uniforms, render pass
+│   │   ├── hexShaders.js         # Analytical pointy-top hex GLSL shaders + slice/sibling highlights
+│   │   └── tacticalOverlay.js    # Canvas2D country labels, cities, graticule (+ counters/arrows in Chunk 2)
 │   ├── ui/
 │   │   ├── styles.css            # Gritty command-bunker design system
-│   │   ├── hud.js                # Top resource/clock bar, map-mode switcher, alerts, notifications
-│   │   ├── inspectorPanel.js     # Selected Hex / District / Country dossier drawer
-│   │   ├── economyPanel.js       # Construction, trade, budget, laws, revolt monitor
-│   │   ├── diplomacyPanel.js     # Country interactions, factions, sanctions, covert ops
-│   │   ├── militaryPanel.js      # Division designer, production lines, army/theater manager
-│   │   ├── peaceModal.js         # Interactive Peace Conference & Ceasefire UI
-│   │   ├── techModal.js          # Multi-tab Tech Tree & Doctrine viewer
-│   │   ├── aiDebugPanel.js       # Observer/Debug AI Strategic Vector & Brain inspector
-│   │   ├── menuScreens.js        # Main menu, country selector, load/save modal, settings screen
-│   │   └── shell.html            # Base HTML skeleton
+│   │   ├── hud.js                # Chunk 1 HUD: telemetry, theater bar, Border Sandbox, 3-tier dossier, modes
+│   │   ├── shell.html            # Base HTML skeleton
+│   │   ├── inspectorPanel.js     # [Chunk 2+] Expanded Hex / Slice / Country dossier drawer
+│   │   ├── economyPanel.js       # [Chunk 2] Construction, trade, budget, laws, revolt monitor
+│   │   ├── diplomacyPanel.js     # [Chunk 2] Country interactions, factions, sanctions, covert ops
+│   │   ├── militaryPanel.js      # [Chunk 2] Division designer, production lines, army/theater manager
+│   │   ├── peaceModal.js         # [Chunk 2] Interactive Peace Conference & Ceasefire UI
+│   │   ├── techModal.js          # [Chunk 2] Multi-tab Tech Tree & Doctrine viewer
+│   │   ├── aiDebugPanel.js       # [Chunk 3] Observer/Debug AI Strategic Vector & Brain inspector
+│   │   └── menuScreens.js        # [Chunk 4] Main menu, country selector, load/save modal, settings screen
 │   └── audio/
-│       └── soundEngine.js        # Procedural Web Audio tactical SFX & dark bunker ambient
+│       └── soundEngine.js        # [Chunk 4] Procedural Web Audio tactical SFX & dark bunker ambient
 ├── tools/
 │   └── build.mjs                 # Zero-dependency Node bundler -> generates NewDawn.html
 └── tests/
-    ├── hexMath.test.mjs          # Unit tests for wraparound, neighbors, distances, projection
-    ├── simSmoke.test.mjs         # Headless worker simulation & determinism tests
-    └── aiBench.test.mjs          # Performance budget checks across 160 AI nations
+    ├── hexMath.test.mjs          # [Chunk 1] Unit tests for wraparound, neighbors, distances, binary codec
+    ├── political.test.mjs        # [Chunk 1] Unit tests for borders, dynamic slice split/merge/reunify & labels
+    ├── simSmoke.test.mjs         # [Chunk 2] Headless worker simulation & determinism tests
+    └── aiBench.test.mjs          # [Chunk 3] Performance budget checks across 171 AI nations
 ```
 
 ### Build Pipeline (`tools/build.mjs`)
@@ -176,18 +181,18 @@ New-Dawn/
 
 ### 4.2 Struct-of-Arrays (SoA) Hex Data Layout
 
-#### Static Baked Layer (`data/world_hexes.bin.gz` — ~300–600 KB compressed)
-| Buffer | Type | Size | Semantics |
+#### Static Baked Layer (`data/world_hexes.bin.gz` — ~425 KB compressed, `N = 320,000`)
+| Buffer | Type | Raw Size | Semantics |
 | --- | --- | --- | --- |
-| `terrain` | `Uint8Array` | 80 KB | 14 terrain IDs (see table below) |
-| `elevation` | `Uint8Array` | 80 KB | 0–255 normalized altitude (0–100 bathymetry, 101–255 land elevation) |
-| `geoFlags` | `Uint16Array` | 160 KB | Bits 0–5: river on hex edge `d`; Bit 6: coastal land; Bit 7: major natural port; Bit 8: strait/canal crossing; Bit 9: impassable mountain/ice; Bit 10: capital/major metro |
-| `basePop` | `Uint32Array` | 320 KB | Calibrated 2025 hex population (global sum ≈ 8.1B) |
-| `districtId` | `Uint16Array` | 160 KB | `0` = ocean/unclaimed, `1..~950` = fixed regional District ID |
-| `seaZoneId` | `Uint16Array` | 160 KB | `0` = land, `1..~80` = strategic Sea Zone (plus adjacent coastal port link) |
-| `airRegionId` | `Uint16Array` | 160 KB | `1..~110` = strategic Air Region covering both land and littoral seas |
-| `resourceType` | `Uint8Array` | 80 KB | Primary deposit type (0=None, 1=Oil, 2=Steel, 3=RareEarths, 4=Energy, 5=Food) |
-| `resourceRichness` | `Uint8Array` | 80 KB | Deposit yield weight (0–255), aggregated up into District resource totals |
+| `terrain` | `Uint8Array` | 320 KB | 14 terrain IDs (see table below; `< 2` water, `>= 2` land) |
+| `elevation` | `Uint8Array` | 320 KB | 0–255 normalized altitude (0–100 bathymetry, 101–255 land elevation) |
+| `geoFlags` | `Uint16Array` | 640 KB | Bits 0–5: river on hex edge `d`; Bit 6: coastal land; Bit 7: major natural port; Bit 8: strait/canal crossing; Bit 9: impassable mountain/ice; Bit 10: capital/major metro; Bit 11: lake |
+| `basePop` | `Uint32Array` | 1.28 MB | Calibrated 2025 hex population (global sum ≈ `8.08B`) |
+| `districtId` | `Uint16Array` | 640 KB | `0` = ocean/water, `1..847` = immutable Parent District ID |
+| `seaZoneId` | `Uint16Array` | 640 KB | `0` = land, `1..~80` = strategic Sea Zone (populated for Chunk 2 naval layer) |
+| `airRegionId` | `Uint16Array` | 640 KB | `1..~110` = strategic Air Region (populated for Chunk 2 air layer) |
+| `resourceType` | `Uint8Array` | 320 KB | Primary deposit type (0=None, 1=Oil, 2=Steel, 3=RareEarths, 4=Energy, 5=Food) |
+| `resourceRichness` | `Uint8Array` | 320 KB | Deposit yield weight (0–255), aggregated up into District Slices |
 
 #### Terrain Table (14 Types)
 | ID | Terrain | Land? | Move Cost | Combat Def Bonus | Supply Penalty | Visual Tone |
@@ -207,18 +212,36 @@ New-Dawn/
 | 12 | Marsh / Wetland | Yes | 1.9 | +20% | 20% | `#3b4942` |
 | 13 | Urban / Metropolis | Yes | 1.2 | +45% | -15% (Hub) | `#595d62` |
 
-#### Dynamic Mutable Layer (Simulation State & GPU Upload)
-| Buffer | Type | Size | Semantics |
-| --- | --- | --- | --- |
-| `ownerId` | `Uint16Array` | 160 KB | Sovereign Country ID (`0` = sea/unclaimed) |
-| `controllerId` | `Uint16Array` | 160 KB | Wartime Military Occupier ID (creates hex-level frontlines & hatched occupation) |
-| `currentPop` | `Uint32Array` | 320 KB | Live population reflecting growth, war casualties, and displacement |
-| `supplyLevel` | `Uint8Array` | 80 KB | 0–255 effective supply ratio at hex |
-| `fortLevel` | `Uint8Array` | 80 KB | 0–10 land/coastal fortification level |
-| `damageLevel` | `Uint8Array` | 80 KB | 0–255 battle/bombardment/nuclear devastation |
-| `visibility` | `Uint8Array` | 80 KB | 0 = Fogged, 1 = Recon/Radar Estimate, 2 = Full Vision |
+#### Dynamic Mutable Layer (Chunk 1 Built + Chunk 2 Expansion)
+| Buffer | Type | Raw Size | Phase | Semantics |
+| --- | --- | --- | --- | --- |
+| `ownerId` | `Uint16Array` | 640 KB | **Chunk 1** | Legal Sovereign Country ID (`0` = water/unclaimed); strictly land-only |
+| `controllerId` | `Uint16Array` | 640 KB | **Chunk 1** | Wartime Military Occupier ID (creates hex-level frontlines & 45° occupation hatching) |
+| `currentPop` | `Uint32Array` | 1.28 MB | Chunk 2 | Live population reflecting growth, war casualties, and displacement |
+| `development` | `Uint8Array` | 320 KB | Chunk 2 | 0–100 local economic density & urbanization per hex |
+| `infra` | `Uint8Array` | 320 KB | Chunk 2 | 0–10 local infrastructure (feeds supply throughput, movement, resource yield) |
+| `civFac` / `milFac` / `dockyards` | 3× `Uint8Array` | 960 KB | Chunk 2 | Physical industrial installations placed directly on specific land/port hexes |
+| `supplyLevel` | `Uint8Array` | 320 KB | Chunk 2 | 0–255 effective supply ratio at hex |
+| `fortLevel` | `Uint8Array` | 320 KB | Chunk 2 | 0–10 land/coastal fortification level |
+| `damageLevel` | `Uint8Array` | 320 KB | Chunk 2 | 0–255 battle/bombardment/nuclear devastation |
+| `visibility` | `Uint8Array` | 320 KB | Chunk 2 | 0 = Fogged, 1 = Recon/Radar Estimate, 2 = Full Vision |
 
-### 4.3 Offline GIS Baking Pipeline (`data_pipeline/`)
+### 4.3 Dynamic Splittable District Territory Model (`src/sim/politicalState.js` — Chunk 1)
+To combine organic hex-level border freedom (natural river borders, coastal corridors, exact wartime frontlines) with clean regional management and bounded AI complexity, Chunk 1 organizes land territory into **Fixed Parent Districts** and **Dynamic District Slices**:
+
+1. **Immutable Parent Districts (`847` regions)**:
+   - Baked permanently into `world_hexes.bin.gz` (`districtId`) and `world_meta.json.gz`.
+   - Preserve permanent geographic identity (`name`, `hexes`, `capitalHex`, `isCoastal`, `hasPort`) and future historical cores.
+2. **Dynamic District Slices (`Map<sliceKey, DistrictSlice>`)**:
+   - Uniquely keyed by `sliceKey = districtId * 65536 + ownerId` — guaranteeing **at most one slice per `(parent district, legal owner)` pair**.
+   - **Auto-Split**: When a country legally annexes a subset of hexes inside another nation's parent district, that parent district splits into per-owner slices (e.g., `Bavaria (DEU)` and `Bavaria (FRA)`).
+   - **Auto-Merge (In-Place)**: When a country acquires additional hexes inside a parent district where it already holds a slice, those hexes automatically merge into its existing slice object (preserving object identity for Chunk 2 political state and preventing runaway slice proliferation).
+   - **Auto-Dissolve & Reunification**: Losing the last hex in a parent district dissolves that slice; holding 100% of a parent district's hexes automatically reunifies it as an intact district (`isFullDistrict = true`, plain display name `"Bavaria"`).
+   - **Wartime Occupation Immunity**: Changing `controllerId` (`setHexController`, `occupyHexes`, `occupySlice`, `occupyDistrict`) **never** splits, creates, or dissolves slices — it only updates each slice's O(1) `controlledHexCount`, `occupiedHexCount`, and `controlledPop` counters. Converting occupied territory into legal ownership (`annexOccupiedBy`) cleanly splits/merges slices along the exact drawn frontline.
+   - **Deterministic Hub Selection**: Each slice anchors its `hubHex` to `parent.capitalHex` if owned; otherwise it deterministically selects the slice's highest-priority hex (scored by population, `MAJOR_CITY`, and `PORT` flags).
+   - **Territory Mutation API**: `setHexOwner`, `transferHexes`, `transferSlice`, `transferDistrict`, `annexOccupiedBy`, `setHexController`, `occupyHexes`, `occupySlice`, `occupyDistrict`, `resetBorders`.
+
+### 4.4 Offline GIS Baking Pipeline (`data_pipeline/`)
 To ensure genuine, recognizable coastlines, borders, districts, and realistic population distribution without runtime dependencies:
 1. **Datasets** (all public domain / open license):
    - Natural Earth 50m/110m `admin_0_countries` (sovereign countries, ISO-A3 codes, starting colors/regions).
@@ -233,39 +256,32 @@ To ensure genuine, recognizable coastlines, borders, districts, and realistic po
    - Land bridges that shouldn't exist (e.g., English Channel, Strait of Gibraltar, Bering Strait, Taiwan Strait) are forced to have ≥1 sea hex separating coasts so amphibious warfare and naval blockades work accurately!
    - Non-contiguous island clusters inside one nation either form dedicated island districts (e.g., Hawaii, Okinawa, Sicily, Crete, Falklands, Corsica) or attach cleanly to their parent coastal district.
 
-### 4.4 WebGL2 Analytical Hex Map Renderer (`src/render/`)
-Instead of tessellating 80,000 hex meshes (480,000+ triangles), the WebGL2 renderer draws a **single fullscreen quad** and computes exact pointy-top hex space in the fragment shader:
-- **GPU Textures (all `400×200`, `NEAREST` filtering)**:
-  - `uStaticTex` (`RGBA8UI`): `R = terrain`, `G = elevation`, `B = geoFlagsLow`, `A = resourceType`.
-  - `uPoliticalTex` (`RGBA16UI`): `R = ownerId`, `G = controllerId`, `B = districtId`, `A = seaZoneId`.
-  - `uDynamicTex` (`RGBA8`): `R = supplyLevel`, `G = damageLevel`, `B = visibility`, `A = logPopNormalized`.
-  - `uCountryPaletteTex` (`256×2 RGBA8`): Row 0 = base muted gritty country fill color; Row 1 = accent/diplomatic color & flags.
-  - `uDistrictMetricTex` (`1024×1 RGBA8`): Live per-district Unrest, Industrial density, Development, and Economy heat values for instant map-mode switching!
-- **Visual Features in Shader**:
+### 4.5 WebGL2 Analytical Hex Map Renderer & Chunk 1 Controls (`src/render/`, `src/ui/hud.js`)
+Instead of tessellating 320,000 hex meshes (1.92M+ triangles), the WebGL2 renderer draws a **single fullscreen triangle** and computes exact pointy-top hex space in the fragment shader:
+- **GPU Textures (all `800×400`, `NEAREST` filtering)**:
+  - `uStaticTex` (`RGBA8UI`): `R = terrain`, `G = elevation`, `B = geoFlagsLow`, `A = geoFlagsHigh`.
+  - `uPoliticalTex` (`RGBA16UI`): `R = ownerId`, `G = controllerId`, `B = districtId`, `A = reserved`.
+  - `uDynamicTex` (`RGBA8`): `R = logPopNormalized`, `G/B/A = reserved for Chunk 2 (supply, damage, visibility/economy)`.
+  - `uCountryColorTex` (`256×1 RGBA8`): Base muted gritty country fill palette (expandable to `256×2` in Chunk 2 for diplomatic overlays).
+- **Visual Features in Shader (Built in Chunk 1)**:
   - **Seamless Cylindrical Wrap**: Fragment world X wraps modulo `MAP_W`, so panning endlessly around the globe across the Pacific works smoothly without seams.
-  - **Hillshade & Coastlines**: Computes elevation gradients and coastline distance using 6-neighbor hex lookups, adding subtle bathymetry contours in oceans and topographic hillshade on land.
-  - **Multi-tier Borders**:
-    - Country borders (`ownerId != neighbor.ownerId`): crisp dark-ink + muted faction-tinted border stroke.
-    - Frontline borders (`controllerId != neighbor.controllerId` while at war): high-contrast tactical crimson/amber active front glow.
-    - Occupation hatching (`ownerId != controllerId`): angled diagonal stripes in occupier's color over owner's base fill.
-    - District borders (`districtId != neighbor.districtId`): faint hairline dashed/low-opacity boundary visible at medium–close zoom.
-    - Hex grid lines: smoothly faded in by camera zoom factor so global view looks like a clean geopolitical map while operational view reveals crisp hex tiles.
-  - **Gritty Command-Bunker Finish**: Subtle procedural paper/radar-grain micro-noise, soft vignette, and muted desaturated palette.
-- **9 Switchable Map Modes** (hotkeys `1`–`9`):
-  1. `Political` (Terrain relief + muted country fills + occupation hatching)
-  2. `Terrain` (Full topographic biome & elevation relief + rivers)
-  3. `Population` (Logarithmic thermal/amber population density heatmap)
-  4. `Districts & Economy` (District boundaries + factory/GDP intensity)
-  5. `Supply & Infrastructure` (Green→Amber→Crimson supply saturation + hubs/ports)
-  6. `Unrest & Stability` (District loyalty/unrest & active revolt risk)
-  7. `Diplomacy` (Selected country's allies, enemies, sanctions, truces, relations)
-  8. `Air & Naval` (Air region superiority tint + Sea Zone fleet control & convoy lanes)
-  9. `Intelligence` (Soft Fog of War coverage, recon vision, intel network reach)
-- **Canvas2D Tactical Overlay** (synchronized to camera projection each frame):
-  - Crisp curved country name labels (positioned via pole-of-inaccessibility / largest contiguous cluster centroid).
-  - NATO-style division counters (stacked cleanly per hex with strength/org bars, movement arrows, and combat bubbles showing live progress %!).
-  - Battleplan vectors (Frontlines, Fallback Lines, Spearhead Offensive Arrows, Amphibious Invasion arcs).
-  - Selected hex/district highlight reticle and hover tooltip anchor.
+  - **Real-DEM Hillshade, Ridged Peaks & Coastlines**: Combines NASA/GEBCO elevation gradients with 3-octave ridged mountain shading, bathymetry contours, and connected dual-graph rivers.
+  - **Multi-tier Borders & Dynamic Slice Highlights**:
+    - Country borders (`controllerId != neighbor.controllerId`): crisp dark-ink border + HOI4-style inner tinted band.
+    - Occupation hatching (`ownerId != controllerId`): angled 45° stripes in occupier's color over legal owner's base fill.
+    - Slice & Parent District borders (`districtId != neighbor.districtId || ownerId != neighbor.ownerId`): subtle hairline boundary in Political zoom and crisp borders in Districts mode.
+    - **Selected Slice vs. Split Sibling Outline** (`uSelectedDistrict` + `uSelectedSliceOwner`): clicking a land hex outlines the active `(districtId, ownerId)` slice in bright tactical amber and renders a faint dashed cyan ghost outline over any sibling slice(s) belonging to the same split parent district.
+    - **Country Focus Spotlight**: right-clicking any country spotlights its territory (`uFocusedCountry`) while desaturating the rest of the world.
+    - Zoom-adaptive hex grid lines + gritty tactile grain & bunker vignette.
+- **Map Modes**:
+  - **Chunk 1 Built (hotkeys `1`–`5`)**: `1` Political, `2` Districts & Slices, `3` Terrain, `4` Population, `5` Elevation & Bathymetry.
+  - **Chunk 2–3 Expansion (hotkeys `6`–`9`)**: `6` Economy & Industry, `7` Supply & Infrastructure, `8` Unrest & Diplomacy, `9` Air/Naval & Intelligence.
+- **Canvas2D Tactical Overlay (`src/render/tacticalOverlay.js`) & Label Engine (`src/sim/labelLayout.js`)**:
+  - Live multi-component angled country name refitter (handles mainland + islands/exclaves, 1-line/2-line wrapping, and automatic re-fitting when borders shift).
+  - Zoom-tiered city symbols (drawn behind country names) and close-zoom city text labels + lat/lon graticule.
+  - Chunk 2 adds NATO division counters, combat progress bubbles, and battleplan vectors onto this same Canvas2D layer.
+- **Chunk 1 Border Sandbox (`src/ui/hud.js`)**:
+  - Built-in live verification tools for testing Chunk 1 territory organization: `Inspect`, `Annex Hex`, `Occupy Hex`, `Annex Slice`, `Occupy Slice`, `Annex Occupied` (frontline annexation), `Annex District` (reunifies parent district), `Occupy District`, `Pick Country`, and `Reset 2025`.
 
 ---
 
@@ -283,33 +299,36 @@ All simulation state advances through a strictly ordered tick pipeline using a d
 
 ### 5.2 Step 1 — Economy, Industry, Population & Internal Revolts
 
-#### District Entity (`District`)
+#### Hex-Backed Physical Layer + Dynamic District Slice Administration
+To make individual hexes genuinely matter without forcing hex-by-hex micromanagement, physical assets live on **hex TypedArrays** while regional management, construction queues, and political stability live on the dynamic **District Slices** built in Chunk 1:
+
+- **Per-Hex Physical State** (100% lossless across border splits/merges): `currentPop`, `development`, `infra`, `civFac`, `milFac`, `dockyards`, `damageLevel`, `fortLevel`, `resourceType`/`resourceRichness`.
+  - When a player or AI queues a factory/dockyard/infrastructure project on a **District Slice**, the simulation automatically places it onto the best eligible hex in that slice (highest-pop urban/developed hex, or port hex for dockyards), with optional manual hex targeting.
+  - During wartime, losing or taking bombardment on industrial/resource hexes immediately reduces active output without waiting for whole-district capture.
+- **Dynamic District Slice Extension (`DistrictSlice`, keyed by `(districtId, ownerId)`)**:
 ```js
 {
-  id, name, regionGroup,
-  hexIndices,             // Fixed land hexes belonging to this district
-  capitalHex,             // Urban/admin center (and default victory point + supply hub candidate)
-  ownerId,                // Current legal owner (derived or majority)
-  coreCountryIds,         // Nations with historical/cultural cores here
-  // Demographics & Development
-  population,             // Sum of hex currentPop
-  development,            // 0..100 (scales tax yield, tech output, factory slots)
-  infrastructure,         // 0..10 (scales supply throughput, movement speed, resource yield)
-  // Industrial Slots
-  civFactories,           // Builds structures, consumer goods, exports
-  milFactories,           // Produces military equipment lines
-  dockyards,              // Produces naval assets & convoys
-  airbaseLevel,           // 0..10 regional air capacity
-  supplyHubLevel,         // 0..3 logistics hub capacity
-  // Resources (derived from hex deposits * infrastructure multiplier)
+  // Chunk 1 territory fields (already built):
+  key, districtId, ownerId, hexes, hexCount,
+  controlledHexCount, occupiedHexCount,
+  population, controlledPop, hubHex,
+  isCoastal, hasPort, isFullDistrict, displayName,
+  // Chunk 2 cached rollups (aggregated from slice hexes, split controlled vs occupied):
+  avgDevelopment, avgInfra,
+  civFactories, milFactories, dockyards,
+  controlledCivFac, controlledMilFac, controlledDockyards,
+  airbaseLevel, supplyHubLevel,
   resources: [oil, steel, rareEarths, energy, food],
-  // Internal Politics
+  // Chunk 2 regional political state (persisted on slice):
   unrest,                 // 0..100 (revolt risk)
   loyalty,                // 0..100 (alignment with current government)
   autonomy,               // 0..100 (local self-rule dampening unrest at tax/manpower cost)
   garrisonStrength        // 0..1 suppression ratio from assigned security/militia
 }
 ```
+- **Slice Split/Merge Continuity**:
+  - Creating a new slice on annexation initializes `unrest`/`loyalty` from whether the new owner holds a core on the **Parent District** (`coreCountryIds`).
+  - Merging incoming hexes into an existing `(districtId, ownerId)` slice computes a **population-weighted average** of `unrest`, `loyalty`, and `autonomy`, preserving object identity and preventing unrest-laundering exploits.
 
 #### Country Economic & Internal State (`Country`)
 - **Fiscal Model**:
@@ -410,21 +429,19 @@ flowchart TD
   - *Fallback Line*: Defensive line along rivers/mountains inside friendly territory.
   - *Garrison Order*: Distributes divisions across high-unrest districts, ports, and victory points.
   - *Amphibious Invasion*: Selects origin port + target coastal hex(es); accumulates prep timer, checks naval superiority, lands across coastal sea hexes.
-- **Pathfinding**: Hierarchical A* (District-graph macro path + Hex-level local A* with wraparound) so routing hundreds of divisions across 25,000 land hexes stays fast.
+- **Pathfinding**: Hierarchical A* (Parent-District/Slice macro graph + Hex-level local A* with wraparound) so routing hundreds of divisions across `105,784` land hexes stays fast.
 
 ### 5.6 Step 5 — Detailed Peace Treaties (`src/sim/peaceConference.js`)
 1. **Capitulation Peace Conference**:
-   - Triggered when all Major belligerents on a side fall below capitulation threshold (controlled VP/districts `< 20%`, scaled by War Support).
-   - **War Participation Score** awarded from enemy casualties inflicted, districts occupied, strategic bombing, and Lend-Lease.
-   - **Turn-based Bidding Rounds**: Victors spend score on District-level and Nation-level demands:
-     - `Annex District` (higher cost for non-cores/unoccupied; raises Global Tension)
-     - `Puppet / Install Friendly Regime` (converts defeated nation/region into aligned vassal)
-     - `Liberate Core Nation` (frees occupied/separatist nation as sovereign ally)
-     - `Demilitarize District` (bans military units in border buffer districts for 5 years)
-     - `War Reparations` (transfers 15–25% of defeated nation's monthly treasury/civ output for 5 years)
-     - `Resource Rights` (diverts 50% of target district's strategic resources to victor)
-     - `Force Disarmament` (caps defeated nation's conscription law and army size during truce)
-   - **Contested Bids**: If two victors bid on the same district in a round, costs escalate until one yields or outbids. Live map preview highlights resulting borders before confirming.
+   - Triggered when all Major belligerents on a side fall below capitulation threshold (controlled VP/slices `< 20%`, scaled by War Support).
+   - **War Participation Score** awarded from enemy casualties inflicted, territory occupied, strategic bombing, and Lend-Lease.
+   - **Turn-based Bidding Rounds** with 4 territorial selection tools built directly on Chunk 1's splittable district model:
+     - `Annex Whole District` (fast 1-click transfer of a full parent district; auto-reunifies split slices)
+     - `Annex District Slice` (transfer a single existing `(districtId, ownerId)` slice; auto-merges if buyer holds a sibling slice)
+     - `Keep Occupied Frontline` (one-click annexation of exact occupied hexes via `annexOccupiedBy`, creating natural river/mountain borders)
+     - `Custom Hex Brush` (paint corridors, straits, buffer zones, or river lines; priced by hex population/resources with a non-contiguity penalty)
+   - Plus diplomatic demands: `Puppet / Install Friendly Regime`, `Liberate Core Nation`, `Demilitarize Slice/District`, `War Reparations` (15–25% monthly treasury/civ output for 5 years), `Resource Rights` (50% strategic resource diversion), and `Force Disarmament`.
+   - **Contested Bids**: If two victors bid on overlapping territory in a round, costs escalate until one yields or outbids. Live map preview highlights resulting borders and slices before confirming.
 2. **Mid-War Bilateral Negotiated Ceasefire**:
    - Accessible anytime during a war via Diplomacy.
    - Warscore (`-100` to `+100`) combines occupation, battles won, blockade, and capital threat.
@@ -550,9 +567,9 @@ Every step below corresponds directly to `PLAN.md`. After each step, we rebuild 
 
 | Plan Chunk & Step | Primary Modules Built | Playable Milestone & Acceptance Gate |
 | --- | --- | --- |
-| **Chunk 1, Step 1** *(CURRENT)* | `data_pipeline/*`, `src/core/hexMath.js`, `src/core/binaryCodec.js`, `src/render/*`, `tools/build.mjs`, base HUD | Open `NewDawn.html` in 1 click → smooth 60 FPS pan/zoom/cylindrical wrap over real-world Earth 400×200 hex map with 14 terrains, topographic hillshade, rivers, coastlines, and realistic 2025 hex population; switch between Terrain & Population map modes; click any hex to inspect coordinates, terrain, elevation, and population. |
-| **Chunk 1, Step 2** | Baked Countries (~160) & Fixed Districts (~900) in `data_pipeline/`, `ownerId`/`controllerId`/`districtId` GPU textures, curved labels, Political & District map modes | Click any land hex to inspect Country & fixed District; toggle Political, District, Terrain, and Population modes; verify border rendering, dynamic occupation hatching test hook, and clean strait/coastal topology. |
-| **Chunk 2, Step 1** | `src/sim/workerEntry.js`, `worldState.js`, `economy.js`, `internalPolitics.js`, `economyPanel.js` | Real-time clock (pause/1×–5×); full District stats aggregating to national GDP, Treasury, Resources, Factories, and Manpower; Construction Queue & Laws work; high unrest triggers live Separatist Revolts and Ideological Civil Wars. |
+| **Chunk 1, Step 1** *(COMPLETED)* | `data_pipeline/fetch_gis.py`, `bake_world_map.py`, `src/core/hexMath.js`, `binaryCodec.js`, `src/render/*`, `tools/build.mjs` | Open `NewDawn.html` in 1 click → smooth 60+ FPS pan/zoom/cylindrical wrap over real-world Earth `800×400` hex map (`105,784` land hexes) with 14 terrains, NASA/GEBCO DEM + ridged hillshade, connected dual-graph rivers, coastlines, and realistic 2025 hex population (`8.08B`). |
+| **Chunk 1, Step 2** *(COMPLETED)* | `data_pipeline/bake_political.py`, `src/sim/politicalState.js`, `labelLayout.js`, `tacticalOverlay.js`, `src/ui/hud.js`, `tests/political.test.mjs` | `171` real countries, `847` immutable Parent Districts, and **dynamic `(districtId, ownerId)` District Slices** that auto-split, auto-merge, and auto-reunify on land border edits while staying immune to wartime occupation; live multi-component country label refitting; 5 map modes (`Political`, `Districts`, `Terrain`, `Population`, `Elevation`); amber slice + cyan split-sibling shader outlines; right-click country focus spotlight; full Border Sandbox (`Annex/Occupy Hex`, `Slice`, `Occupied Frontline`, `Parent District`, `Reset 2025`). |
+| **Chunk 2, Step 1** *(NEXT)* | `src/sim/workerEntry.js`, `worldState.js`, `economy.js`, `internalPolitics.js`, `economyPanel.js` | Real-time clock (pause/1×–5×); hex-backed physical industry/development/infrastructure/resources rolling up into dynamic District Slices and national GDP/Treasury/Manpower; slice-level Construction Queue & Laws; slice unrest/loyalty driving live Separatist Revolts and Ideological Civil Wars. |
 | **Chunk 2, Step 2** | `src/sim/diplomacy.js`, `diplomacyPanel.js`, Diplomacy map mode | Full country-to-country diplomacy: Relations, Alliances/Coalitions, Guarantees, Trade Deals, Sanctions/Embargoes, Puppets, Lend-Lease, Covert Rebel Funding (visibly raising target District Unrest), War Justification, and Global Tension. |
 | **Chunk 2, Step 3** | `src/sim/production.js`, `supply.js`, `combat.js`, `airNaval.js`, `militaryPanel.js`, NATO counters | Equipment production lines, custom Division Designer, training & deployment onto hexes, Supply Network heatmap & encirclement starvation, hex-level Land Combat + Amphibious Landings + Strategic Air/Naval zones & Soft Fog of War. |
 | **Chunk 2, Step 4** | `src/sim/battleplan.js`, Battleplan Canvas2D drawing tools, Army tray | Group divisions into Armies; draw Frontlines, Offensive/Spearhead Arrows, Fallback Lines, and Amphibious Plans; toggle execution & stances while retaining seamless manual division micro override. |
@@ -573,9 +590,9 @@ Every step below corresponds directly to `PLAN.md`. After each step, we rebuild 
 1. **Single Source of Truth for Rules**: No gameplay formulas live in UI code. The UI only renders snapshots and dispatches validated Commands to the Simulation Worker.
 2. **Zero Cheating / Shared Mechanics**: AI nations pay the same costs, respect the same Soft Fog of War, obey the same supply/combat rules, and use the same Battleplan Engine as the player (difficulty bonuses are purely explicit optional multipliers in Settings).
 3. **Budgeted Performance Targets**:
-   - Map Rendering: **60 FPS** at 1080p/1440p with all 80,000 hexes visible.
-   - Simulation Speed 5×: **≤ 16 ms** per simulated day (including supply & staggered AI across ~160 nations).
+   - Map Rendering: **60 FPS** at 1080p/1440p with all `320,000` hexes (`800×400`) visible.
+   - Simulation Speed 5×: **≤ 16 ms** per simulated day (including supply & staggered AI across `171` nations and `~850–1,300` active slices).
    - Startup time from double-clicking `NewDawn.html`: **≤ 2 seconds** from click to interactive map.
-   - Standalone `NewDawn.html` size: target **1–4 MB** total (gzipped embedded data + minified/clean JS/CSS).
+   - Standalone `NewDawn.html` size: target **1–4 MB** total (currently `~785 KB` at end of Chunk 1).
 4. **Data-Driven Content**: Tech trees, equipment stats, battalion definitions, terrain modifiers, and leader traits reside in structured JSON files under `data/` so balancing never requires untangling engine code.
 5. **Always-Playable Milestones**: Never leave `NewDawn.html` broken at the end of a step. Every step updates `NewDawn.html` cleanly and verifies core invariants via automated tests before advancing.
