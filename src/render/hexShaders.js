@@ -300,10 +300,13 @@ void main() {
     }
 
     if (isLand && ((geoFlags & (1u << uint(d))) != 0u)) {
-      float coreW = clamp(pxWorld * 1.55, 0.055, 0.18);
-      float bankW = clamp(pxWorld * 2.55, 0.100, 0.28);
-      riverCore = max(riverCore, 1.0 - smoothstep(coreW * 0.30, coreW, eDist));
-      riverBank = max(riverBank, 1.0 - smoothstep(bankW * 0.45, bankW, eDist));
+      // Painted-on rivers (constant thickness relative to hexes)
+      float coreW = 0.080;
+      float rAA = min(pxWorld * 1.1, 0.24);
+      float bankW = 0.130;
+      float bAA = min(pxWorld * 1.3, 0.30);
+      riverCore = max(riverCore, 1.0 - smoothstep(max(0.0, coreW - 0.5 * rAA), coreW + 0.5 * rAA, eDist));
+      riverBank = max(riverBank, 1.0 - smoothstep(max(0.0, bankW - 0.5 * bAA), bankW + 0.5 * bAA, eDist));
     }
 
     // Political & District edges between land hexes
