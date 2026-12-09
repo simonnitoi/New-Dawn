@@ -1376,6 +1376,9 @@ def main():
     move_hex_to_district(559, 141, "Laghman")
     # 4) Give hex (517, 168) cleanly to Iran's Fars
     move_hex_to_district(517, 168, "Fars")
+    # 5) Give hexes (474, 134), (473, 135), (473, 136), (474, 135), (474, 136) cleanly to Turkey's Konya
+    for kon_col, kon_row in ((474, 134), (473, 135), (473, 136), (474, 135), (474, 136)):
+        move_hex_to_district(kon_col, kon_row, "Konya")
 
     print(f"   -> Fixed Regional Districts created: {len(districts_list):,}")
     assert int(np.sum((district_id_grid == 0) & is_land)) == 0, "Unassigned land hex found!"
