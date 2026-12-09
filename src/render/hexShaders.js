@@ -293,8 +293,8 @@ void main() {
       float coastW = clamp(pxWorld * 1.45, 0.025, 0.14);
       coastEdge = max(coastEdge, 1.0 - smoothstep(coastW * 0.35, coastW, eDist));
       if (isLand && ownerId > 0u) {
-        // Subtle HOI4-style tinted coastal border band
-        float bandW = clamp(pxWorld * 5.0, 0.18, 0.45);
+        // Painted-on HOI4-style tinted coastal border band (constant hex-relative width)
+        float bandW = 0.36;
         countryInnerBand = max(countryInnerBand, 1.0 - smoothstep(0.0, bandW, eDist));
       }
     }
@@ -315,11 +315,12 @@ void main() {
       bool ctrlDiff = (ctrlId != nCtrl);
       bool distDiff = (distId != nDist);
 
-      // Black border separates differing controllers (no black border between occupier & its occupied zone; stays black always!)
+      // Painted-on country border & inner highlight band (constant thickness relative to hexes)
       if (ctrlDiff) {
-        float cW = clamp(pxWorld * 1.85, 0.045, 0.22);
-        countryBorder = max(countryBorder, 1.0 - smoothstep(cW * 0.30, cW, eDist));
-        float bandW = clamp(pxWorld * 6.5, 0.22, 0.48);
+        float cW = 0.095;
+        float cAA = min(pxWorld * 1.1, 0.28);
+        countryBorder = max(countryBorder, 1.0 - smoothstep(max(0.0, cW - 0.5 * cAA), cW + 0.5 * cAA, eDist));
+        float bandW = 0.44;
         countryInnerBand = max(countryInnerBand, 1.0 - smoothstep(0.0, bandW, eDist));
       }
 
@@ -334,13 +335,15 @@ void main() {
       }
 
       if (isSelCountry && int(nCtrl) != uSelectedCountry) {
-        float scW = clamp(pxWorld * 2.4, 0.06, 0.28);
-        selCountryEdge = max(selCountryEdge, 1.0 - smoothstep(scW * 0.28, scW, eDist));
+        float scW = 0.125;
+        float scAA = min(pxWorld * 1.2, 0.30);
+        selCountryEdge = max(selCountryEdge, 1.0 - smoothstep(max(0.0, scW - 0.5 * scAA), scW + 0.5 * scAA, eDist));
       }
 
       if (isFocusCountry && int(nCtrl) != uFocusedCountry) {
-        float fcW = clamp(pxWorld * 2.8, 0.075, 0.34);
-        focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(fcW * 0.25, fcW, eDist));
+        float fcW = 0.150;
+        float fcAA = min(pxWorld * 1.3, 0.34);
+        focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(max(0.0, fcW - 0.5 * fcAA), fcW + 0.5 * fcAA, eDist));
       }
     } else {
       if (isSelDist && (!inBounds || !nLand)) {
@@ -348,12 +351,14 @@ void main() {
         selDistrictEdge = max(selDistrictEdge, 1.0 - smoothstep(sdW * 0.3, sdW, eDist));
       }
       if (isSelCountry && (!inBounds || !nLand)) {
-        float scW = clamp(pxWorld * 2.4, 0.06, 0.28);
-        selCountryEdge = max(selCountryEdge, 1.0 - smoothstep(scW * 0.28, scW, eDist));
+        float scW = 0.125;
+        float scAA = min(pxWorld * 1.2, 0.30);
+        selCountryEdge = max(selCountryEdge, 1.0 - smoothstep(max(0.0, scW - 0.5 * scAA), scW + 0.5 * scAA, eDist));
       }
       if (isFocusCountry && (!inBounds || !nLand)) {
-        float fcW = clamp(pxWorld * 2.8, 0.075, 0.34);
-        focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(fcW * 0.25, fcW, eDist));
+        float fcW = 0.150;
+        float fcAA = min(pxWorld * 1.3, 0.34);
+        focusCountryEdge = max(focusCountryEdge, 1.0 - smoothstep(max(0.0, fcW - 0.5 * fcAA), fcW + 0.5 * fcAA, eDist));
       }
     }
   }
@@ -363,9 +368,9 @@ void main() {
   vec3 color;
 
   if (uMapMode == 0) {
-    // POLITICAL MODE: Vivid saturated countries well into regional zoom -> translucent terrain reveal only on close zoom
+    // POLITICAL MODE: Vivid saturated countries past label fadeout -> translucent terrain reveal on close tactical zoom
     if (isLand && ownerId > 0u) {
-      float zoomT = smoothstep(11.0, 44.0, uZoom);
+      float zoomT = smoothstep(22.0, 68.0, uZoom);
       vec3 cCol = fetchCountryColor(ownerId);
       float luma = dot(cCol, vec3(0.299, 0.587, 0.114));
       cCol = clamp(mix(vec3(luma), cCol, mix(1.48, 0.90, zoomT)), 0.0, 1.0);
@@ -378,7 +383,7 @@ void main() {
       }
 
       float baseAlpha = mix(0.80, 0.28, zoomT);
-      float fillAlpha = clamp(baseAlpha + countryInnerBand * mix(0.14, 0.30, zoomT), 0.24, 0.92);
+      float fillAlpha = clamp(baseAlpha + countryInnerBand * mix(0.14, 0.34, zoomT), 0.24, 0.92);
 
       // Right-click Country Focus Mode: spotlight focused country while fading out all other countries' colors
       if (uFocusedCountry > 0) {

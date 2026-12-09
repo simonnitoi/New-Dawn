@@ -177,7 +177,7 @@ export class TacticalOverlay {
   _drawCountryLabels(ctx, camera, mapMode, placedBoxes, focusedCountryId = 0) {
     const zoom = camera.zoom;
     // Uniform opacity curve for ALL country names (every nation fades smoothly together!)
-    const globalZoomFade = 1.0 - smoothstep(7.5, 14.5, zoom);
+    const globalZoomFade = 1.0 - smoothstep(12.0, 22.0, zoom);
     if (globalZoomFade <= 0.02) return;
 
     const modeAlpha = (mapMode === MAP_MODE.POLITICAL || mapMode === MAP_MODE.DISTRICTS) ? 0.92 : 0.62;
