@@ -151,7 +151,8 @@ vec3 terrainBaseColor(uint t, float elev01, float hexNoise) {
   } else if (t == 12u) {
     col = vec3(0.232, 0.305, 0.275);
   } else {
-    col = vec3(0.415, 0.410, 0.405);
+    // Urban Metropolis: crisp cool slate grey
+    col = vec3(0.395, 0.445, 0.505);
   }
   col *= (0.955 + 0.09 * hexNoise);
   return col;
@@ -490,13 +491,6 @@ void main() {
     float band = abs(fract(elevU8 * 0.09) - 0.5);
     float contour = 1.0 - smoothstep(0.0, 0.07, band);
     color += vec3(0.015, 0.032, 0.045) * contour * (uMapMode == 3 ? 0.25 : 0.75);
-  }
-
-  // Urban core warm glow in Terrain & Political modes
-  if ((uMapMode == 0 || uMapMode == 2) && terrain == 13u) {
-    float rCenter = length(local);
-    float glow = exp(-rCenter * rCenter * 10.0);
-    color = mix(color, vec3(0.78, 0.60, 0.30), glow * (uMapMode == 0 ? 0.24 : 0.34));
   }
 
   // Major Port indicator on close zoom

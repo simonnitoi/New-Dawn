@@ -53,7 +53,7 @@ export const TERRAIN_INFO = Object.freeze([
   { id: 10, name: 'Desert',           land: true,  color: '#847355' },
   { id: 11, name: 'Tundra / Arctic',  land: true,  color: '#657074' },
   { id: 12, name: 'Marsh / Wetland',  land: true,  color: '#3c4d45' },
-  { id: 13, name: 'Urban Metropolis', land: true,  color: '#62666c' },
+  { id: 13, name: 'Urban Metropolis', land: true,  color: '#657181' },
 ]);
 
 // geoFlags bitmask (Uint16 per hex)

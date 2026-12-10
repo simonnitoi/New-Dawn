@@ -214,7 +214,7 @@ New-Dawn/
 | 10 | Desert | Yes | `#847355` |
 | 11 | Tundra / Arctic | Yes | `#657074` |
 | 12 | Marsh / Wetland | Yes | `#3c4d45` |
-| 13 | Urban Metropolis | Yes | `#62666c` |
+| 13 | Urban Metropolis | Yes | `#657181` |
 
 #### Dynamic Mutable Layer (Chunk 1 Built + Chunk 2 Expansion)
 | Buffer | Type | Raw Size | Phase | Semantics |
