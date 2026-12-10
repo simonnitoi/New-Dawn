@@ -21,7 +21,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-import { MAP_W, TOTAL_HEXES } from '../src/core/constants.js';
+import { MAP_W, TOTAL_HEXES, TERRAIN } from '../src/core/constants.js';
 import { latLonToHex, buildNeighborTable } from '../src/core/hexMath.js';
 import { unpackWorldHexes } from '../src/core/binaryCodec.js';
 
@@ -228,6 +228,37 @@ const EXCLUDED_MICROSTATES = new Set([
   'Monaco', 'Vaduz', 'San Marino', 'Andorra', 'Andorra la Vella', 'Vatican City', 'Gibraltar',
 ]);
 
+// Intentional sovereign/dependency territory mappings used in Chunk 1 (mirrors bake_political.py)
+const TERRITORY_PARENT_ISO3 = new Map([
+  ['GRL', 'DNK'], ['FRO', 'DNK'],
+  ['PRI', 'USA'], ['GUM', 'USA'], ['VIR', 'USA'], ['ASM', 'USA'], ['MNP', 'USA'],
+  ['FLK', 'GBR'], ['SGS', 'GBR'], ['BMU', 'GBR'], ['CYM', 'GBR'], ['VGB', 'GBR'],
+  ['TCA', 'GBR'], ['SHN', 'GBR'], ['MSR', 'GBR'], ['AIA', 'GBR'], ['GIB', 'GBR'],
+  ['IMN', 'GBR'], ['JEY', 'GBR'], ['GGY', 'GBR'],
+  ['NCL', 'FRA'], ['PYF', 'FRA'], ['SPM', 'FRA'], ['WLF', 'FRA'], ['ATF', 'FRA'],
+  ['BLM', 'FRA'], ['MAF', 'FRA'], ['MTQ', 'FRA'], ['GLP', 'FRA'], ['REU', 'FRA'], ['GUF', 'FRA'], ['MYT', 'FRA'],
+  ['ABW', 'NLD'], ['CUW', 'NLD'], ['SXM', 'NLD'],
+  ['HKG', 'CHN'], ['MAC', 'CHN'],
+  ['COK', 'NZL'], ['NIU', 'NZL'],
+  ['NFK', 'AUS'], ['HMD', 'AUS'],
+  ['ALA', 'FIN'], ['CYN', 'CYP'], ['GMB', 'SEN'], ['SAH', 'MAR'], ['ESH', 'MAR'],
+  ['PSX', 'ISR'], ['PSE', 'ISR'], ['SGP', 'MYS'], ['SSD', 'SDS'], ['XKX', 'KOS'],
+]);
+
+const TERRITORY_PARENT_ISO2 = new Map([
+  ['GL', 'DNK'], ['FO', 'DNK'],
+  ['PR', 'USA'], ['GU', 'USA'], ['VI', 'USA'], ['AS', 'USA'], ['MP', 'USA'],
+  ['FK', 'GBR'], ['BM', 'GBR'], ['KY', 'GBR'], ['VG', 'GBR'], ['IM', 'GBR'], ['JE', 'GBR'], ['GG', 'GBR'],
+  ['NC', 'FRA'], ['PF', 'FRA'], ['PM', 'FRA'], ['WF', 'FRA'], ['MQ', 'FRA'], ['GP', 'FRA'], ['RE', 'FRA'], ['GF', 'FRA'], ['YT', 'FRA'],
+  ['AW', 'NLD'], ['CW', 'NLD'], ['SX', 'NLD'],
+  ['HK', 'CHN'], ['MO', 'CHN'],
+  ['AX', 'FIN'], ['GM', 'SEN'], ['EH', 'MAR'], ['PS', 'ISR'], ['SG', 'MYS'],
+  ['SS', 'SDS'], ['XK', 'KOS'], ['TW', 'TWN'], ['FR', 'FRA'], ['NO', 'NOR'],
+]);
+
+// Administrative capitals intentionally placed near a larger commercial city (do not snap onto neighbor!)
+const PINNED_CAPITALS = new Set(['Belmopan', 'Jerusalem', 'Canberra', 'Ottawa', 'Dodoma', 'Abuja', 'Islamabad', 'Brasilia']);
+
 // Known metro suburbs / satellite districts in GeoNames that should not displace primary cities
 const BLOCKED_SUBURB_NAMES = new Set([
   'Esenyurt', 'Bagcilar', 'Umraniye', 'Pendik', 'Bahcelievler', 'Sultangazi', 'Esenler', 'Kucukcekmece',
@@ -424,40 +455,39 @@ function hexDist(c1, r1, c2, r2) {
 }
 
 /**
- * Snap (lat, lon) onto the best nearby land hex within 2 rings, preferring matching country
- * and highest population hex (fixes coastal peninsula metros like Mumbai, Istanbul, San Francisco).
+ * Snap (lat, lon) onto the best nearby land hex within 2 rings, STRICTLY requiring matching country
+ * when allowedCountryIds is provided (prevents cross-border misplacements like Kaedi -> Senegal or Moroni -> Mozambique).
  */
-function snapToLandHex(lat, lon, world, nbrs, ownerByHex, preferredCountryId = 0) {
+function snapToLandHex(lat, lon, world, nbrs, ownerByHex, allowedCountryIds = null) {
   const h = latLonToHex(lat, lon);
   if (h.idx < 0) return -1;
   const { terrain, basePop } = world;
-  if (terrain[h.idx] >= 2) {
-    if (!preferredCountryId || ownerByHex[h.idx] === preferredCountryId) return h.idx;
+  const isAllowed = (cid) => {
+    if (cid <= 0) return false;
+    if (!allowedCountryIds || allowedCountryIds.size === 0) return true;
+    return allowedCountryIds.has(cid);
+  };
+
+  if (terrain[h.idx] >= 2 && isAllowed(ownerByHex[h.idx])) {
+    return h.idx;
   }
 
   const ring1 = [];
   const seen = new Set([h.idx]);
-  let bestSame = -1;
-  let bestSamePop = -1;
-  let bestAny = terrain[h.idx] >= 2 ? h.idx : -1;
-  let bestAnyPop = bestAny >= 0 ? basePop[bestAny] : -1;
+  let best = -1;
+  let bestPop = -1;
 
   for (let d = 0; d < 6; d++) {
     const n = nbrs[h.idx * 6 + d];
     if (n < 0 || seen.has(n)) continue;
     seen.add(n);
     ring1.push(n);
-    if (terrain[n] >= 2) {
+    if (terrain[n] >= 2 && isAllowed(ownerByHex[n])) {
       const p = basePop[n];
-      if (preferredCountryId && ownerByHex[n] === preferredCountryId) {
-        if (p > bestSamePop) { bestSamePop = p; bestSame = n; }
-      } else if (p > bestAnyPop) {
-        bestAnyPop = p; bestAny = n;
-      }
+      if (p > bestPop) { bestPop = p; best = n; }
     }
   }
-  if (bestSame >= 0) return bestSame;
-  if (bestAny >= 0 && !preferredCountryId) return bestAny;
+  if (best >= 0) return best;
 
   for (let i = 0; i < ring1.length; i++) {
     const base = ring1[i] * 6;
@@ -465,17 +495,13 @@ function snapToLandHex(lat, lon, world, nbrs, ownerByHex, preferredCountryId = 0
       const n2 = nbrs[base + d];
       if (n2 < 0 || seen.has(n2)) continue;
       seen.add(n2);
-      if (terrain[n2] >= 2) {
+      if (terrain[n2] >= 2 && isAllowed(ownerByHex[n2])) {
         const p = basePop[n2];
-        if (preferredCountryId && ownerByHex[n2] === preferredCountryId) {
-          if (p > bestSamePop) { bestSamePop = p; bestSame = n2; }
-        } else if (bestAny < 0 || p > bestAnyPop) {
-          bestAnyPop = p; bestAny = n2;
-        }
+        if (p > bestPop) { bestPop = p; best = n2; }
       }
     }
   }
-  return bestSame >= 0 ? bestSame : bestAny;
+  return best;
 }
 
 /**
@@ -525,20 +551,50 @@ function main() {
     }
   }
 
-  // ISO2 -> countryId lookup for GeoNames matching
-  const iso2ToCountryId = new Map();
+  // ISO2 -> allowed countryId Set lookup for GeoNames strict country validation
+  const iso2ToCountryIds = new Map();
+  const addIso2 = (a2, cid) => {
+    if (!a2 || a2 === '-99' || !cid) return;
+    if (!iso2ToCountryIds.has(a2)) iso2ToCountryIds.set(a2, new Set());
+    iso2ToCountryIds.get(a2).add(cid);
+  };
   const admin0 = JSON.parse(fs.readFileSync(path.join(RAW_DIR, 'ne_50m_admin_0_countries.geojson'), 'utf8')).features;
   for (const f of admin0) {
     const p = f.properties || {};
     const a3 = p.ADM0_A3 || p.ISO_A3;
-    const a2 = p.ISO_A2;
-    const c = countryByIso.get(a3);
-    if (c && a2 && a2 !== '-99') iso2ToCountryId.set(a2, c.id);
+    const mappedA3 = TERRITORY_PARENT_ISO3.get(a3) || a3;
+    const c = countryByIso.get(mappedA3);
+    if (c) addIso2(p.ISO_A2, c.id);
   }
-  if (countryByIso.has('FRA')) iso2ToCountryId.set('FR', countryByIso.get('FRA').id);
-  if (countryByIso.has('NOR')) iso2ToCountryId.set('NO', countryByIso.get('NOR').id);
-  if (countryByIso.has('TWN')) iso2ToCountryId.set('TW', countryByIso.get('TWN').id);
-  if (countryByIso.has('XKX')) iso2ToCountryId.set('XK', countryByIso.get('XKX').id);
+  for (const [a2, iso3] of TERRITORY_PARENT_ISO2.entries()) {
+    const c = countryByIso.get(iso3);
+    if (c) addIso2(a2, c.id);
+  }
+  // Legitimate shared border/de-facto territory pairs in 2025 baked borders
+  if (countryByIso.has('SOL')) addIso2('SO', countryByIso.get('SOL').id); // Somaliland
+  if (countryByIso.has('RUS')) addIso2('UA', countryByIso.get('RUS').id); // Crimea (Sevastopol)
+  if (countryByIso.has('MRT')) addIso2('EH', countryByIso.get('MRT').id); // Southern Western Sahara
+  if (countryByIso.has('CHN')) addIso2('TW', countryByIso.get('CHN').id); // Kinmen/Matsu coastal hexes
+
+  // Resolve allowed country IDs for a Natural Earth feature (returns empty Set if unplayable foreign nation)
+  function resolveAllowedNECountries(props) {
+    const allowed = new Set();
+    // Fix known Natural Earth 50m country-code bug: Kaedi is in Mauritania (MRT), not Senegal (SEN)
+    const rawName = (props.nameascii || props.name || '').trim();
+    if (rawName === 'Kaedi' && countryByIso.has('MRT')) {
+      allowed.add(countryByIso.get('MRT').id);
+      return allowed;
+    }
+    for (const rawCode of [props.adm0_a3, props.sov_a3]) {
+      if (!rawCode) continue;
+      const mapped = TERRITORY_PARENT_ISO3.get(rawCode) || rawCode;
+      const c = countryByIso.get(mapped);
+      if (c) allowed.add(c.id);
+    }
+    if (props.adm0_a3 === 'SOM' && countryByIso.has('SOL')) allowed.add(countryByIso.get('SOL').id);
+    if (props.adm0_a3 === 'UKR' && countryByIso.has('RUS')) allowed.add(countryByIso.get('RUS').id);
+    return allowed;
+  }
 
   // 1. Parse Natural Earth populated places
   const neRaw = JSON.parse(fs.readFileSync(path.join(RAW_DIR, 'ne_50m_populated_places_simple.geojson'), 'utf8')).features;
@@ -576,6 +632,18 @@ function main() {
           ex.col = cand.col;
           ex.row = cand.row;
           ex.districtId = cand.districtId;
+        } else if (sameName && !cand.isNE && ex.isNE && cand.name !== 'Geneva' && cand.name !== 'Hong Kong') {
+          // Natural Earth 50m coordinates are generalized and can be off by 1 hex;
+          // when merging the exact same city from GeoNames, snap to GeoNames' exact downtown hex
+          // if that hex holds a significantly larger baked population peak!
+          const exHexPop = world.basePop[ex.idx] || 0;
+          const candHexPop = world.basePop[cand.idx] || 0;
+          if (candHexPop >= exHexPop * 1.35) {
+            ex.idx = cand.idx;
+            ex.col = cand.col;
+            ex.row = cand.row;
+            ex.districtId = cand.districtId;
+          }
         }
         ex.nePop = Math.max(ex.nePop, cand.nePop);
         ex.gnPop = Math.max(ex.gnPop, cand.gnPop);
@@ -594,17 +662,13 @@ function main() {
     const geom = feat.geometry || {};
     if (geom.type !== 'Point') continue;
     const [clon, clat] = geom.coordinates;
-    const prefC = countryByIso.get(props.adm0_a3) || countryByIso.get(props.sov_a3);
-    const prefId = prefC ? prefC.id : 0;
-    const idx = snapToLandHex(clat, clon, world, nbrs, ownerByHex, prefId);
+    const allowedNE = resolveAllowedNECountries(props);
+    if (allowedNE.size === 0) continue; // Skip unplayable micro-island nations (e.g. Comoros/Moroni)
+
+    const idx = snapToLandHex(clat, clon, world, nbrs, ownerByHex, allowedNE);
     if (idx < 0) continue;
     const cid = ownerByHex[idx];
-    if (cid <= 0) continue;
-
-    if (prefId > 0 && prefId !== cid) {
-      const sovC = countryByIso.get(props.sov_a3);
-      if ((!sovC || sovC.id !== cid) && Number(props.adm0cap) === 1) continue;
-    }
+    if (cid <= 0 || !allowedNE.has(cid)) continue;
 
     const iso = countryById.get(cid)?.iso || '';
     const rawName = props.nameascii || props.name || '';
@@ -638,7 +702,7 @@ function main() {
     });
   }
 
-  // 2. Parse GeoNames cities15000.txt (excluding PPLX boroughs/suburbs)
+  // 2. Parse GeoNames cities15000.txt (excluding PPLX boroughs/suburbs, strictly country-locked)
   const gnLines = fs.readFileSync(path.join(RAW_DIR, 'cities15000.txt'), 'utf8').split('\n');
   const ALLOWED_FC = new Set(['PPLC', 'PPLA', 'PPLA2', 'PPLA3', 'PPL']);
 
@@ -657,11 +721,13 @@ function main() {
     const lon = parseFloat(parts[5]);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
 
-    const prefCid = iso2ToCountryId.get(parts[8]) || 0;
-    const idx = snapToLandHex(lat, lon, world, nbrs, ownerByHex, prefCid);
+    const allowedGN = iso2ToCountryIds.get(parts[8]);
+    if (!allowedGN || allowedGN.size === 0) continue; // Reject unplayable foreign countries
+
+    const idx = snapToLandHex(lat, lon, world, nbrs, ownerByHex, allowedGN);
     if (idx < 0) continue;
     const cid = ownerByHex[idx];
-    if (cid <= 0) continue;
+    if (cid <= 0 || !allowedGN.has(cid)) continue;
 
     const iso = countryById.get(cid)?.iso || '';
     const rawAscii = parts[2] || parts[1] || '';
@@ -931,6 +997,72 @@ function main() {
     if (a.isCapital !== b.isCapital) return a.isCapital ? -1 : 1;
     return b.pop - a.pop;
   });
+
+  // 8. Adjacent Population-Peak Snapping Pass:
+  //    For every city, check all 6 adjacent land hexes in the SAME country that neither contain
+  //    nor touch any other city. If the most populous eligible neighbor has >= 1.5x population
+  //    (or >= 2.25x if the city is already sitting on an Urban Metropolis hex, preventing
+  //    separate adjacent metros like Hong Kong/Shenzhen or Dortmund/Essen from merging),
+  //    snap the city cleanly onto its real urban/population peak!
+  const occupiedHexes = new Set(selected.map((s) => s.idx));
+  const snappedLogs = [];
+  for (let i = 0; i < selected.length; i++) {
+    const s = selected[i];
+    if (s.isCapital && PINNED_CAPITALS.has(s.name)) continue;
+    if (s.name === 'Geneva' || s.name === 'Hong Kong' || s.name === 'Sihanoukville') continue;
+
+    const curIdx = s.idx;
+    const curPop = world.basePop[curIdx] || 0;
+    const curIsUrban = world.terrain[curIdx] === TERRAIN.URBAN;
+    const minRatio = curIsUrban ? 2.25 : 1.5;
+
+    let bestN = -1;
+    let bestPop = curPop;
+    for (let d = 0; d < 6; d++) {
+      const n = nbrs[curIdx * 6 + d];
+      if (n < 0 || world.terrain[n] < 2) continue;
+      if (ownerByHex[n] !== s.countryId) continue;
+      if (occupiedHexes.has(n)) continue;
+      // Must not touch any other city
+      let touchesOther = false;
+      for (let d2 = 0; d2 < 6; d2++) {
+        const n2 = nbrs[n * 6 + d2];
+        if (n2 >= 0 && n2 !== curIdx && occupiedHexes.has(n2)) {
+          touchesOther = true;
+          break;
+        }
+      }
+      if (touchesOther) continue;
+      const np = world.basePop[n] || 0;
+      if (np > bestPop) {
+        bestPop = np;
+        bestN = n;
+      }
+    }
+
+    if (bestN >= 0 && bestPop >= curPop * minRatio) {
+      occupiedHexes.delete(curIdx);
+      occupiedHexes.add(bestN);
+      const oldCol = s.col;
+      const oldRow = s.row;
+      s.idx = bestN;
+      s.col = bestN % MAP_W;
+      s.row = Math.floor(bestN / MAP_W);
+      s.districtId = world.districtId[bestN];
+      snappedLogs.push(
+        `${countryById.get(s.countryId)?.iso} ${s.name}${s.isCapital ? '*' : ''} [${oldCol},${oldRow}]->[${s.col},${s.row}] (${curPop.toLocaleString()} -> ${bestPop.toLocaleString()})`
+      );
+    }
+  }
+  console.log(`[bake_places] Snapped ${snappedLogs.length} cities onto richer adjacent same-country hexes:`);
+  for (const line of snappedLogs) console.log(`   ${line}`);
+
+  // Final hard assertion: 100% of placed cities sit on land inside their assigned country
+  for (const s of selected) {
+    if (world.terrain[s.idx] < 2 || ownerByHex[s.idx] !== s.countryId) {
+      throw new Error(`Invalid placement for ${s.name} at [${s.col},${s.row}]`);
+    }
+  }
 
   const compact = selected.map((s) => ({
     n: s.name,
