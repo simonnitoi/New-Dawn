@@ -11,7 +11,7 @@
 | Pillar | Decision |
 | --- | --- |
 | **Map & Setting** | Real-world Earth on an 800×400 Mercator-style (Miller Cylindrical) hexagonal grid (`320,000` tiles, `105,784` land hexes, `214,216` water hexes), cylindrical East–West wraparound, clipped `56.2°S` to `75.0°N`. Modern / Near-Future (2025+) borders, demographics (`~8.08B`), and multipolar geopolitics. |
-| **Administrative Hierarchy** | 3-tier + dynamic slice territory model (built in **Chunk 1**): `171` playable real sovereign nations (microstates `<1` hex merged), `847` immutable geographic **Parent Districts**, dynamic **`(districtId, ownerId)` District Slices** that auto-split when borders cross a parent district and auto-merge/reunify when territory consolidates under one owner, and `105,784` land **Hexes**. Wars capture individual hexes (`controllerId`) without fracturing slices; peace treaties can transfer whole parent districts, individual slices, occupied frontlines, or custom hex brushes. |
+| **Administrative Hierarchy** | 3-tier + dynamic slice territory model (built in **Chunk 1**): `170` playable real sovereign nations (microstates `<1` hex merged), `846` immutable geographic **Parent Districts**, dynamic **`(districtId, ownerId)` District Slices** that auto-split when borders cross a parent district and auto-merge/reunify when territory consolidates under one owner, and `105,784` land **Hexes**. Wars capture individual hexes (`controllerId`) without fracturing slices; peace treaties can transfer whole parent districts, individual slices, occupied frontlines, or custom hex brushes. |
 | **Time Model** | Real-time with pause and speeds 1×–5× (hourly combat/movement ticks; daily production/supply/research; weekly diplomacy/AI/unrest; monthly demographics/fiscal settlement). |
 | **Runtime & One-Click Delivery** | Pure Browser Runtime (HTML/CSS/JS + WebGL2 + Web Worker), authored as modular ES files in `src/` and compiled by a zero-dependency Node build script into a single 100% offline, double-clickable `NewDawn.html`. |
 | **Earth GIS Data** | Offline build pipeline (`data_pipeline/`) pulls public-domain GIS datasets (Natural Earth 50m borders/admin-1/rivers/lakes/land + NASA/GEBCO elevation + GeoNames cities/admin1) once, rasterizes them onto the 800×400 hex grid, and embeds compact gzipped binary/JSON assets into `NewDawn.html`. |
@@ -66,7 +66,7 @@ flowchart LR
 
 ### Why Pure Browser + Inline Web Worker + Single-File Build?
 1. **Zero-friction one-click launch**: Double-clicking `NewDawn.html` opens directly in the default browser on `file://` with zero servers, zero Python/Node runtime requirements for the player, and zero external internet requests.
-2. **High-throughput 320k-hex simulation**: V8 JIT over flat TypedArrays (`Uint8Array`, `Uint16Array`, `Uint32Array`) handles `105,784`-land-hex loops, BFS supply propagation, hierarchical A* pathfinding, and `171` AI brains in single-digit milliseconds without stalling frame rendering.
+2. **High-throughput 320k-hex simulation**: V8 JIT over flat TypedArrays (`Uint8Array`, `Uint16Array`, `Uint32Array`) handles `105,784`-land-hex loops, BFS supply propagation, hierarchical A* pathfinding, and `170` AI brains in single-digit milliseconds without stalling frame rendering.
 3. **Zero-stall GPU updates**: Hex states fit in `800×400` data textures (`320 KB` per `R8` channel, `1.28 MB` for `RGBA8UI`, `2.56 MB` for `RGBA16UI`). Uploading dirty state to WebGL2 via `texSubImage2D` takes `< 1 ms`.
 4. **`file://` compatibility guarantees**:
    - In Chunk 2+, simulation Worker code is bundled as a string and spawned via `URL.createObjectURL(new Blob([WORKER_SRC], { type: 'application/javascript' }))`. (In Chunk 1, `PoliticalState` and `LabelLayoutEngine` run directly on the main thread alongside WebGL2 for immediate zero-latency map editing.)
@@ -86,13 +86,14 @@ New-Dawn/
 ├── data_pipeline/                # Offline one-time GIS build scripts (Python)
 │   ├── fetch_gis.py              # Downloads Natural Earth 50m, DEM, GeoNames cities & admin1
 │   ├── bake_world_map.py         # Rasterizes 800x400 hexes, terrains, elevation, rivers, pop
-│   ├── bake_political.py         # Bakes 171 countries, 847 parent districts & initial label layouts
+│   ├── bake_political.py         # Bakes initial countries, parent districts & label layouts
 │   ├── bake_places.mjs           # Builds globally balanced world_places.json.gz (NE + GeoNames)
+│   ├── apply_map_fixes.mjs       # Applies curated border hex reassignments & flag cleanups
 │   ├── validate_map.py           # Verifies contiguity, pop totals, straits, country counts
 │   └── raw/                      # Cached raw public-domain GIS downloads (offline cache)
 ├── data/                         # Baked static world assets consumed by tools/build.mjs
 │   ├── world_hexes.bin.gz        # Compact SoA binary for 320,000 hexes (~425 KB gz)
-│   ├── world_meta.json.gz        # 171 countries, 847 parent districts, initial labels (~39 KB gz)
+│   ├── world_meta.json.gz        # 170 countries, 846 parent districts, initial labels (~39 KB gz)
 │   ├── world_places.json.gz      # Major cities & capitals for zoom-tiered symbols/labels (~16 KB gz)
 │   ├── tech_tree.json            # [Chunk 2] Tech & doctrine definitions
 │   ├── units_equipment.json      # [Chunk 2] Equipment categories, battalion definitions, terrain modifiers
@@ -151,7 +152,7 @@ New-Dawn/
     ├── hexMath.test.mjs          # [Chunk 1] Unit tests for wraparound, neighbors, distances, binary codec
     ├── political.test.mjs        # [Chunk 1] Unit tests for borders, dynamic slice split/merge/reunify & labels
     ├── simSmoke.test.mjs         # [Chunk 2] Headless worker simulation & determinism tests
-    └── aiBench.test.mjs          # [Chunk 3] Performance budget checks across 171 AI nations
+    └── aiBench.test.mjs          # [Chunk 3] Performance budget checks across 170 AI nations
 ```
 
 ### Build Pipeline (`tools/build.mjs`)
@@ -187,9 +188,9 @@ New-Dawn/
 | --- | --- | --- | --- |
 | `terrain` | `Uint8Array` | 320 KB | 14 terrain IDs (see table below; `< 2` water, `>= 2` land) |
 | `elevation` | `Uint8Array` | 320 KB | 0–255 normalized altitude (0–100 bathymetry, 101–255 land elevation) |
-| `geoFlags` | `Uint16Array` | 640 KB | Bits 0–5: river on hex edge `d`; Bit 6: coastal land; Bit 7: major natural port; Bit 8: strait/canal crossing; Bit 9: impassable mountain/ice; Bit 10: capital/major metro; Bit 11: lake |
+| `geoFlags` | `Uint16Array` | 640 KB | Bits 0–5: river on hex edge `d`; Bit 6: coastal land; Bit 7: major natural port; Bit 8: strait/canal crossing; Bit 9: reserved; Bit 10: capital/major metro; Bit 11: lake |
 | `basePop` | `Uint32Array` | 1.28 MB | Calibrated 2025 hex population (global sum ≈ `8.08B`) |
-| `districtId` | `Uint16Array` | 640 KB | `0` = ocean/water, `1..847` = immutable Parent District ID |
+| `districtId` | `Uint16Array` | 640 KB | `0` = ocean/water, `1..846` = immutable Parent District ID |
 | `seaZoneId` | `Uint16Array` | 640 KB | `0` = land, `1..~80` = strategic Sea Zone (populated for Chunk 2 naval layer) |
 | `airRegionId` | `Uint16Array` | 640 KB | `1..~110` = strategic Air Region (populated for Chunk 2 air layer) |
 | `resourceType` | `Uint8Array` | 320 KB | Primary deposit type (0=None, 1=Oil, 2=Steel, 3=RareEarths, 4=Energy, 5=Food) |
@@ -232,7 +233,7 @@ New-Dawn/
 ### 4.3 Dynamic Splittable District Territory Model (`src/sim/politicalState.js` — Chunk 1)
 To combine organic hex-level border freedom (natural river borders, coastal corridors, exact wartime frontlines) with clean regional management and bounded AI complexity, Chunk 1 organizes land territory into **Fixed Parent Districts** and **Dynamic District Slices**:
 
-1. **Immutable Parent Districts (`847` regions)**:
+1. **Immutable Parent Districts (`846` regions)**:
    - Baked permanently into `world_hexes.bin.gz` (`districtId`) and `world_meta.json.gz`.
    - Preserve permanent geographic identity (`name`, `hexes`, `capitalHex`, `isCoastal`, `hasPort`) and future historical cores.
 2. **Dynamic District Slices (`Map<sliceKey, DistrictSlice>`)**:
@@ -571,7 +572,7 @@ Every step below corresponds directly to `PLAN.md`. After each step, we rebuild 
 | Plan Chunk & Step | Primary Modules Built | Playable Milestone & Acceptance Gate |
 | --- | --- | --- |
 | **Chunk 1, Step 1** *(COMPLETED)* | `data_pipeline/fetch_gis.py`, `bake_world_map.py`, `src/core/hexMath.js`, `binaryCodec.js`, `src/render/*`, `tools/build.mjs` | Open `NewDawn.html` in 1 click → smooth 60+ FPS pan/zoom/cylindrical wrap over real-world Earth `800×400` hex map (`105,784` land hexes) with 14 terrains, NASA/GEBCO DEM + ridged hillshade, connected dual-graph rivers, coastlines, and realistic 2025 hex population (`8.08B`). |
-| **Chunk 1, Step 2** *(COMPLETED)* | `data_pipeline/bake_political.py`, `src/sim/politicalState.js`, `labelLayout.js`, `tacticalOverlay.js`, `src/ui/hud.js`, `tests/political.test.mjs` | `171` real countries, `847` immutable Parent Districts, and **dynamic `(districtId, ownerId)` District Slices** that auto-split, auto-merge, and auto-reunify on land border edits while staying immune to wartime occupation; live multi-component country label refitting; 5 map modes (`Political`, `Districts`, `Terrain`, `Population`, `Elevation`); amber slice + cyan split-sibling shader outlines; right-click country focus spotlight; full Border Sandbox (`Annex/Occupy Hex`, `Slice`, `Occupied Frontline`, `Parent District`, `Reset 2025`). |
+| **Chunk 1, Step 2** *(COMPLETED)* | `data_pipeline/bake_political.py`, `src/sim/politicalState.js`, `labelLayout.js`, `tacticalOverlay.js`, `src/ui/hud.js`, `tests/political.test.mjs` | `170` real countries, `846` immutable Parent Districts, and **dynamic `(districtId, ownerId)` District Slices** that auto-split, auto-merge, and auto-reunify on land border edits while staying immune to wartime occupation; live multi-component country label refitting; 5 map modes (`Political`, `Districts`, `Terrain`, `Population`, `Elevation`); amber slice + cyan split-sibling shader outlines; right-click country focus spotlight; full Border Sandbox (`Annex/Occupy Hex`, `Slice`, `Occupied Frontline`, `Parent District`, `Reset 2025`). |
 | **Chunk 2, Step 1** *(NEXT)* | `src/sim/workerEntry.js`, `worldState.js`, `economy.js`, `internalPolitics.js`, `economyPanel.js` | Real-time clock (pause/1×–5×); hex-backed physical industry/development/infrastructure/resources rolling up into dynamic District Slices and national GDP/Treasury/Manpower; slice-level Construction Queue & Laws; slice unrest/loyalty driving live Separatist Revolts and Ideological Civil Wars. |
 | **Chunk 2, Step 2** | `src/sim/diplomacy.js`, `diplomacyPanel.js`, Diplomacy map mode | Full country-to-country diplomacy: Relations, Alliances/Coalitions, Guarantees, Trade Deals, Sanctions/Embargoes, Puppets, Lend-Lease, Covert Rebel Funding (visibly raising target District Unrest), War Justification, and Global Tension. |
 | **Chunk 2, Step 3** | `src/sim/production.js`, `supply.js`, `combat.js`, `airNaval.js`, `militaryPanel.js`, NATO counters | Equipment production lines, custom Division Designer, training & deployment onto hexes, Supply Network heatmap & encirclement starvation, hex-level Land Combat + Amphibious Landings + Strategic Air/Naval zones & Soft Fog of War. |
@@ -594,7 +595,7 @@ Every step below corresponds directly to `PLAN.md`. After each step, we rebuild 
 2. **Zero Cheating / Shared Mechanics**: AI nations pay the same costs, respect the same Soft Fog of War, obey the same supply/combat rules, and use the same Battleplan Engine as the player (difficulty bonuses are purely explicit optional multipliers in Settings).
 3. **Budgeted Performance Targets**:
    - Map Rendering: **60 FPS** at 1080p/1440p with all `320,000` hexes (`800×400`) visible.
-   - Simulation Speed 5×: **≤ 16 ms** per simulated day (including supply & staggered AI across `171` nations and `~850–1,300` active slices).
+   - Simulation Speed 5×: **≤ 16 ms** per simulated day (including supply & staggered AI across `170` nations and `~850–1,300` active slices).
    - Startup time from double-clicking `NewDawn.html`: **≤ 2 seconds** from click to interactive map.
    - Standalone `NewDawn.html` size: target **1–4 MB** total (currently `~785 KB` at end of Chunk 1).
 4. **Data-Driven Content**: Tech trees, equipment stats, battalion definitions, terrain modifiers, and leader traits reside in structured JSON files under `data/` so balancing never requires untangling engine code.

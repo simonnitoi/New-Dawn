@@ -68,7 +68,6 @@ export const GEO_FLAG = Object.freeze({
   COASTAL:     1 << 6,
   PORT:        1 << 7,
   STRAIT:      1 << 8,
-  IMPASSABLE:  1 << 9,
   MAJOR_CITY:  1 << 10,
   LAKE:        1 << 11,
 });

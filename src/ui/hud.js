@@ -423,7 +423,6 @@ export class Step2HUD {
     if (flags & GEO_FLAG.RIVER_MASK) tags.push(`<span class="geo-tag">RIVER</span>`);
     if (flags & GEO_FLAG.STRAIT) tags.push(`<span class="geo-tag city">STRAIT</span>`);
     if (flags & GEO_FLAG.LAKE) tags.push(`<span class="geo-tag">LAKE</span>`);
-    if (flags & GEO_FLAG.IMPASSABLE) tags.push(`<span class="geo-tag warn">IMPASSABLE</span>`);
 
     this.elDossier.innerHTML = `
       ${headerHtml}
