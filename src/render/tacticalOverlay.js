@@ -1,5 +1,5 @@
 /**
- * New Dawn — Canvas2D Tactical Overlay (Map-Painted Country Labels, City Symbols/Labels & Graticule)
+ * New Dawn — Canvas2D Tactical Overlay (Map-Painted Country Labels & City Symbols/Labels)
  * Rules:
  *   - District names are never drawn on the map (inspectable via Dossier on click).
  *   - Country names occupy fixed map-space width (painted onto the map), take #1 naming priority,
@@ -7,12 +7,8 @@
  *   - Cities render as clean tactical symbols first; city name labels only appear once zoomed in close.
  */
 
-import { WORLD_W, WORLD_H, LAT_NORTH, LAT_SOUTH, MAP_MODE } from '../core/constants.js';
-import { hexToWorld, millerY } from '../core/hexMath.js';
-
-const Y_NORTH = millerY(LAT_NORTH);
-const Y_SOUTH = millerY(LAT_SOUTH);
-const Y_SPAN = Y_NORTH - Y_SOUTH;
+import { WORLD_W, MAP_MODE } from '../core/constants.js';
+import { hexToWorld } from '../core/hexMath.js';
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -27,7 +23,6 @@ export class TacticalOverlay {
     this.countries = [];
     this.showCountries = true;
     this.showCities = true;
-    this.showGraticule = true;
     this.cssWidth = 1;
     this.cssHeight = 1;
     this.dpr = 1;
@@ -116,10 +111,6 @@ export class TacticalOverlay {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
 
-    if (this.showGraticule) {
-      this._drawGraticule(ctx, camera);
-    }
-
     // Layer order:
     //   1. City symbols (BEHIND country names so icons never cover country text!)
     //   2. Country names (top naming priority, uniform opacity, painted in map space)
@@ -136,42 +127,6 @@ export class TacticalOverlay {
     if (visibleCities.length > 0) {
       this._drawCityLabels(ctx, camera, visibleCities, countryBoxes);
     }
-  }
-
-  _drawGraticule(ctx, camera) {
-    ctx.save();
-    ctx.lineWidth = 1;
-    ctx.font = '10px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = 'rgba(145, 168, 185, 0.34)';
-
-    for (const lat of [-30, 0, 30, 60]) {
-      const yFrac = (Y_NORTH - millerY(lat)) / Y_SPAN;
-      const wy = yFrac * WORLD_H;
-      const sy = this.cssHeight * 0.5 + (wy - camera.y) * camera.zoom;
-      if (sy < -10 || sy > this.cssHeight + 10) continue;
-      ctx.beginPath();
-      ctx.strokeStyle = lat === 0 ? 'rgba(200, 162, 75, 0.16)' : 'rgba(130, 165, 190, 0.08)';
-      ctx.moveTo(0, sy);
-      ctx.lineTo(this.cssWidth, sy);
-      ctx.stroke();
-      const lbl = lat === 0 ? '0° EQ' : `${Math.abs(lat)}°${lat > 0 ? 'N' : 'S'}`;
-      ctx.fillText(lbl, 10, sy - 4);
-    }
-
-    const halfWorldW = (this.cssWidth * 0.5) / camera.zoom;
-    const minLonStep = Math.floor((camera.x - halfWorldW) / (WORLD_W / 12)) - 1;
-    const maxLonStep = Math.ceil((camera.x + halfWorldW) / (WORLD_W / 12)) + 1;
-    ctx.strokeStyle = 'rgba(130, 165, 190, 0.07)';
-    for (let s = minLonStep; s <= maxLonStep; s++) {
-      const wx = s * (WORLD_W / 12);
-      const sx = this.cssWidth * 0.5 + (wx - camera.x) * camera.zoom;
-      if (sx < -10 || sx > this.cssWidth + 10) continue;
-      ctx.beginPath();
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, this.cssHeight);
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   _drawCountryLabels(ctx, camera, mapMode, placedBoxes, focusedCountryId = 0) {

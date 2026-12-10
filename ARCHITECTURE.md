@@ -131,7 +131,7 @@ New-Dawn/
 │   │   ├── camera.js             # Smooth pan/zoom, horizontal cylindrical wrap, screen<->hex pick
 │   │   ├── webglMap.js           # WebGL2 context, 800x400 data textures, shader uniforms, render pass
 │   │   ├── hexShaders.js         # Analytical pointy-top hex GLSL shaders + slice/sibling highlights
-│   │   └── tacticalOverlay.js    # Canvas2D country labels, cities, graticule (+ counters/arrows in Chunk 2)
+│   │   └── tacticalOverlay.js    # Canvas2D country labels, cities (+ counters/arrows in Chunk 2)
 │   ├── ui/
 │   │   ├── styles.css            # Gritty command-bunker design system
 │   │   ├── hud.js                # Chunk 1 HUD: telemetry, theater bar, Border Sandbox, 3-tier dossier, modes
@@ -282,7 +282,7 @@ Instead of tessellating 320,000 hex meshes (1.92M+ triangles), the WebGL2 render
   - **Chunk 2–3 Expansion (hotkeys `6`–`9`)**: `6` Economy & Industry, `7` Supply & Infrastructure, `8` Unrest & Diplomacy, `9` Air/Naval & Intelligence.
 - **Canvas2D Tactical Overlay (`src/render/tacticalOverlay.js`) & Label Engine (`src/sim/labelLayout.js`)**:
   - Live multi-component angled country name refitter (handles mainland + islands/exclaves, 1-line/2-line wrapping, and automatic re-fitting when borders shift).
-  - Zoom-tiered city symbols (drawn behind country names) and close-zoom city text labels + lat/lon graticule.
+  - Zoom-tiered city symbols (drawn behind country names) and close-zoom city text labels.
   - Chunk 2 adds NATO division counters, combat progress bubbles, and battleplan vectors onto this same Canvas2D layer.
 - **Chunk 1 Border Sandbox (`src/ui/hud.js`)**:
   - Built-in live verification tools for testing Chunk 1 territory organization: `Inspect`, `Annex Hex`, `Occupy Hex`, `Annex Slice`, `Occupy Slice`, `Annex Occupied` (frontline annexation), `Annex District` (reunifies parent district), `Occupy District`, `Pick Country`, and `Reset 2025`.

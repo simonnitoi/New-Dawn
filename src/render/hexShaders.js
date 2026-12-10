@@ -228,10 +228,7 @@ void main() {
   int col = int(q) + ((row - (row & 1)) >> 1);
 
   if (row < 0 || row >= MAP_H) {
-    vec2 grid = abs(fract(fragPx / 32.0) - 0.5);
-    float line = smoothstep(0.46, 0.50, max(grid.x, grid.y));
-    vec3 bg = vec3(0.032, 0.044, 0.056) + vec3(0.018, 0.024, 0.030) * line;
-    fragColor = vec4(bg, 1.0);
+    fragColor = vec4(0.032, 0.044, 0.056, 1.0);
     return;
   }
 

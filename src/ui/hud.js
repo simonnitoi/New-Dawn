@@ -247,7 +247,6 @@ export class Step2HUD {
     };
     wireToggle('toggle-countries', 'showCountries');
     wireToggle('toggle-cities', 'showCities');
-    wireToggle('toggle-graticule', 'showGraticule');
   }
 
   setMapMode(mode) {
