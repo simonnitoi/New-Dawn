@@ -85,8 +85,9 @@ New-Dawn/
 ├── NewDawn.html                  # Generated 1-click standalone playable build (updated every step)
 ├── data_pipeline/                # Offline one-time GIS build scripts (Python)
 │   ├── fetch_gis.py              # Downloads Natural Earth 50m, DEM, GeoNames cities & admin1
-│   ├── bake_world_map.py         # Rasterizes 800x400 hexes, terrains, elevation, rivers, pop, places
+│   ├── bake_world_map.py         # Rasterizes 800x400 hexes, terrains, elevation, rivers, pop
 │   ├── bake_political.py         # Bakes 171 countries, 847 parent districts & initial label layouts
+│   ├── bake_places.mjs           # Builds globally balanced world_places.json.gz (NE + GeoNames)
 │   ├── validate_map.py           # Verifies contiguity, pop totals, straits, country counts
 │   └── raw/                      # Cached raw public-domain GIS downloads (offline cache)
 ├── data/                         # Baked static world assets consumed by tools/build.mjs
