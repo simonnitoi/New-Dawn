@@ -425,9 +425,6 @@ export class Step2HUD {
     if (flags & GEO_FLAG.LAKE) tags.push(`<span class="geo-tag">LAKE</span>`);
     if (flags & GEO_FLAG.IMPASSABLE) tags.push(`<span class="geo-tag warn">IMPASSABLE</span>`);
 
-    const defPct = `${tInfo.defBonus >= 0 ? '+' : ''}${Math.round(tInfo.defBonus * 100)}%`;
-    const moveText = tInfo.moveCost >= 50 ? 'BLOCKED' : `${tInfo.moveCost.toFixed(1)}×`;
-
     this.elDossier.innerHTML = `
       ${headerHtml}
       <div class="terrain-banner">
@@ -446,16 +443,8 @@ export class Step2HUD {
           <div class="stat-label">${tInfo.land ? 'Est. Elevation' : 'Est. Depth'}</div>
           <div class="stat-value">${estimateElevMeters(elevU8, tInfo.land)}</div>
         </div>
-        <div class="stat-box">
-          <div class="stat-label">Move / Defense</div>
-          <div class="stat-value ${tInfo.defBonus >= 0.25 ? 'olive' : ''}">${moveText} / ${defPct}</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Supply Penalty</div>
-          <div class="stat-value ${tInfo.supplyPen >= 0.25 ? 'crimson' : ''}">${Math.round(tInfo.supplyPen * 100)}%</div>
-        </div>
       </div>
-      <div class="tag-row">${tags.length ? tags.join('') : '<span class="panel-subtitle">No special geographic modifiers</span>'}</div>
+      <div class="tag-row">${tags.length ? tags.join('') : '<span class="panel-subtitle">No special geographic features</span>'}</div>
     `;
   }
 

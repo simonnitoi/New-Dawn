@@ -195,23 +195,25 @@ New-Dawn/
 | `resourceType` | `Uint8Array` | 320 KB | Primary deposit type (0=None, 1=Oil, 2=Steel, 3=RareEarths, 4=Energy, 5=Food) |
 | `resourceRichness` | `Uint8Array` | 320 KB | Deposit yield weight (0–255), aggregated up into District Slices |
 
-#### Terrain Table (14 Types)
-| ID | Terrain | Land? | Move Cost | Combat Def Bonus | Supply Penalty | Visual Tone |
-| --- | --- | --- | --- | --- | --- | --- |
-| 0 | Deep Ocean | No | 1.0 (Sea) | — | — | `#0b1620` |
-| 1 | Coastal Sea | No | 1.0 (Sea) | — | — | `#122433` |
-| 2 | Plains | Yes | 1.0 | 0% | 0% | `#4d5a45` |
-| 3 | Farmland | Yes | 1.0 | 0% | 0% | `#5d6644` |
-| 4 | Forest | Yes | 1.4 | +20% | 5% | `#334535` |
-| 5 | Boreal / Taiga | Yes | 1.5 | +15% | 15% | `#2b3c36` |
-| 6 | Jungle | Yes | 2.0 | +30% | 25% | `#253c29` |
-| 7 | Hills | Yes | 1.5 | +25% | 10% | `#5c5746` |
-| 8 | Mountains | Yes | 2.5 | +50% | 30% | `#4e4b47` |
-| 9 | Alpine / Impassable | Yes | ∞ | Impassable | — | `#6e7377` |
-| 10 | Desert | Yes | 1.5 | -5% | 30% | `#7b6b4f` |
-| 11 | Tundra / Arctic | Yes | 2.0 | +10% | 35% | `#626b6e` |
-| 12 | Marsh / Wetland | Yes | 1.9 | +20% | 20% | `#3b4942` |
-| 13 | Urban / Metropolis | Yes | 1.2 | +45% | -15% (Hub) | `#595d62` |
+#### Terrain Table (14 Types — Pure Physical Classification in Chunk 1)
+> Combat, movement, and supply modifiers are intentionally **not** assigned in Chunk 1; they will be defined when military & logistics mechanics are designed in Chunk 2.
+
+| ID | Terrain | Land? | Visual Tone |
+| --- | --- | --- | --- |
+| 0 | Deep Ocean | No | `#0b1620` |
+| 1 | Coastal Sea | No | `#132738` |
+| 2 | Plains | Yes | `#525f48` |
+| 3 | Farmland | Yes | `#646e48` |
+| 4 | Forest | Yes | `#354837` |
+| 5 | Boreal / Taiga | Yes | `#2b3e37` |
+| 6 | Jungle | Yes | `#243d28` |
+| 7 | Hills | Yes | `#615a48` |
+| 8 | Mountains | Yes | `#524e4a` |
+| 9 | High Alpine | Yes | `#787e83` |
+| 10 | Desert | Yes | `#847355` |
+| 11 | Tundra / Arctic | Yes | `#657074` |
+| 12 | Marsh / Wetland | Yes | `#3c4d45` |
+| 13 | Urban Metropolis | Yes | `#62666c` |
 
 #### Dynamic Mutable Layer (Chunk 1 Built + Chunk 2 Expansion)
 | Buffer | Type | Raw Size | Phase | Semantics |
