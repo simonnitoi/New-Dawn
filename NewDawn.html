@@ -4342,7 +4342,6 @@ class Step2HUD {
 
     const tags = [];
     if (place) tags.push(`<span class="geo-tag city">${place.k ? '★ ' : ''}${place.n}</span>`);
-    if (flags & GEO_FLAG.MAJOR_CITY) tags.push(`<span class="geo-tag city">MEGACITY</span>`);
     if (flags & GEO_FLAG.COASTAL) tags.push(`<span class="geo-tag">COASTAL</span>`);
     if (flags & GEO_FLAG.PORT) tags.push(`<span class="geo-tag">PORT</span>`);
     if (flags & GEO_FLAG.RIVER_MASK) tags.push(`<span class="geo-tag">RIVER</span>`);
